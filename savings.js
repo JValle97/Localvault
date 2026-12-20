@@ -1,5 +1,76 @@
-﻿(function () {
+(function () {
   const STORAGE_KEY = "localvault_savings_v1";
+
+function lvIsCheckingAccount(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  const name = String(obj.name || obj.label || obj.title || obj.account || "").toLowerCase();
+  const type = String(obj.type || obj.kind || obj.category || "").toLowerCase();
+  return type.includes("check") || name.includes("checking") || name.includes("main checking");
+}
+
+function lvAdjustCheckingInStorage(delta) {
+  if (!delta || !Number.isFinite(delta)) return { ok: false };
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || k === STORAGE_KEY) continue;
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw || (raw[0] !== "{" && raw[0] !== "[")) continue;
+      const data = JSON.parse(raw);
+      let matched = null;
+
+      function walk(node, depth) {
+        if (matched || !node || typeof node !== "object" || depth > 6) return;
+        if (lvIsCheckingAccount(node)) {
+          for (const field of ["cashBalance", "cash", "balance", "currentBalance", "amount"]) {
+            if (Object.prototype.hasOwnProperty.call(node, field)) {
+              const current = Number(String(node[field]).replace(/[^0-9.-]+/g, ""));
+              if (Number.isFinite(current)) {
+                node[field] = Number((current + delta).toFixed(2));
+                matched = String(node.name || node.label || node.title || k);
+                return;
+              }
+            }
+          }
+        }
+        if (Array.isArray(node)) {
+          for (let j = 0; j < node.length; j++) walk(node[j], depth + 1);
+        } else {
+          for (const prop of Object.keys(node)) walk(node[prop], depth + 1);
+        }
+      }
+
+      walk(data, 0);
+      if (matched) {
+        localStorage.setItem(k, JSON.stringify(data));
+        return { ok: true, label: matched, key: k };
+      }
+    } catch (_) {}
+  }
+  return { ok: false };
+}
+
+function lvPatchCheckingDom(delta) {
+  if (!delta || !Number.isFinite(delta)) return;
+  try {
+    const labels = Array.from(document.querySelectorAll("*")).filter(
+      (el) => el.children.length === 0 && /^(cash\s*\/\s*checking|main checking)$/i.test((el.textContent || "").trim())
+    );
+    for (const lbl of labels) {
+      const container = lbl.parentElement;
+      if (!container) continue;
+      const moneyEl = Array.from(container.querySelectorAll("*")).find(
+        (n) => n.children.length === 0 && /^\$[\d,]+(\.\d{2})?$/.test((n.textContent || "").trim())
+      );
+      if (moneyEl) {
+        const current = Number(String(moneyEl.textContent).replace(/[^0-9.-]+/g, ""));
+        if (Number.isFinite(current)) {
+          moneyEl.textContent = formatMoney(current + delta);
+        }
+      }
+    }
+  } catch (_) {}
+}
 
   function formatMoney(n) {
     const val = Number(n) || 0;
