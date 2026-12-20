@@ -159,7 +159,21 @@ function lvAdjustChecking(delta) {
     } catch (_) {}
   }
 
-  function renderSavingsBox() {
+  function lvTriggerUiRefresh() {
+  try {
+    for (const fnName of ["renderAll", "render", "renderApp", "renderHome", "updateUI", "refreshUI", "loadState"]) {
+      if (typeof window[fnName] === "function") {
+        try { window[fnName](); } catch (_) {}
+      }
+    }
+    try { window.dispatchEvent(new Event("storage")); } catch (_) {}
+  } catch (_) {}
+  renderSavingsBox();
+  setTimeout(renderSavingsBox, 120);
+  setTimeout(renderSavingsBox, 450);
+}
+
+function renderSavingsBox() {
     try {
       ensureSavingsBox();
       const state = loadSavingsState();
@@ -329,6 +343,10 @@ function lvAdjustChecking(delta) {
     renderSavingsBox();
     injectLogControls();
   }
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) setTimeout(tick, 100);
+  });
 
   window.addEventListener("load", function () {
     tick();
