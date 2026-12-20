@@ -270,32 +270,20 @@ function lvPatchCheckingDom(delta) {
 
     let cashAdjusted = false;
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k || k === STORAGE_KEY) continue;
-        try {
-          const obj = JSON.parse(localStorage.getItem(k));
-          if (obj && typeof obj === "object" && ("cashBalance" in obj || "cash" in obj)) {
-            const key = "cashBalance" in obj ? "cashBalance" : "cash";
-            const curCash = Number(obj[key]) || 0;
-            if (mode === "transfer_to_savings") {
-              obj[key] = curCash - amt;
-              state.savingsBalance += amt;
-              cashAdjusted = true;
-            } else if (mode === "transfer_from_savings") {
-              obj[key] = curCash + amt;
-              state.savingsBalance -= amt;
-              cashAdjusted = true;
-            } else if (mode === "add") {
-              state.savingsBalance += amt;
-            } else if (mode === "subtract") {
-              state.savingsBalance -= amt;
-            }
-            if ("savingsBalance" in obj) obj.savingsBalance = state.savingsBalance;
-            localStorage.setItem(k, JSON.stringify(obj));
-            break;
-          }
-        } catch (_) {}
+      const delta =
+        mode === "transfer_to_savings" ? -amt :
+        mode === "transfer_from_savings" ? amt : 0;
+
+      if (delta !== 0 && typeof window.LocalVaultAdjustChecking === "function") {
+        cashAdjusted = Boolean(window.LocalVaultAdjustChecking(delta));
+      }
+
+      if (mode === "transfer_to_savings" || mode === "add") {
+        state.savingsBalance = Number((Number(state.savingsBalance || 0) + amt).toFixed(2));
+      } else if (mode === "transfer_from_savings" || mode === "subtract") {
+        state.savingsBalance = Number((Number(state.savingsBalance || 0) - amt).toFixed(2));
+      }
+    } catch (_) {}
       }
     } catch (_) {}
 
