@@ -178,9 +178,7 @@ function lvAdjustChecking(delta) {
     }
     const navButtons = Array.from(document.querySelectorAll("button, [role='tab'], a"));
     const homeTab = navButtons.find((b) => /^home$/i.test((b.textContent || "").trim()));
-    if (homeTab && homeTab.dataset && homeTab.dataset.lvActive === "true") {
-      homeTab.click();
-    }
+    /* skip synthetic tab click to avoid render stall */
   } catch (_) {}
 }
 
@@ -194,7 +192,6 @@ function lvTriggerUiRefresh() {
     try { window.dispatchEvent(new Event("storage")); } catch (_) {}
   } catch (_) {}
   renderSavingsBox();
-  try { const last = loadSavingsState().transfers[0]; if (last && last.checkingDelta) lvSyncVisibleCheckingCard(last.checkingDelta); } catch (_) {}
   setTimeout(renderSavingsBox, 120);
   setTimeout(renderSavingsBox, 450);
 }
@@ -259,7 +256,6 @@ function renderSavingsBox() {
     state.transfers.unshift(entry);
     saveSavingsState(state);
     renderSavingsBox();
-  try { const last = loadSavingsState().transfers[0]; if (last && last.checkingDelta) lvSyncVisibleCheckingCard(last.checkingDelta); } catch (_) {}
     return { ok: true, state: state, entry: entry, cashAdjusted: cashAdjusted };
   }
 
@@ -360,6 +356,7 @@ function renderSavingsBox() {
             formatMoney(res.entry.amount) +
             ") recorded" +
             (res.cashAdjusted ? " \u2014 Checking synced." : ".");
+          if (res.entry && res.entry.checkingDelta) { lvSyncVisibleCheckingCard(res.entry.checkingDelta); }
           showConfirmation(status, msg, false);
         });
       }
@@ -368,7 +365,6 @@ function renderSavingsBox() {
 
   function tick() {
     renderSavingsBox();
-  try { const last = loadSavingsState().transfers[0]; if (last && last.checkingDelta) lvSyncVisibleCheckingCard(last.checkingDelta); } catch (_) {}
     injectLogControls();
   }
 
