@@ -1,5 +1,43 @@
-﻿(function () {
+(function () {
   const STORAGE_KEY = "localvault_savings_v1";
+function lvIsCheckingAccount(obj) {
+  if (!obj || typeof obj !== "object") return false;
+  const name = String(obj.name || obj.label || obj.title || obj.account || "").toLowerCase();
+  const type = String(obj.type || obj.kind || obj.category || "").toLowerCase();
+  return type.includes("check") || name.includes("checking") || name.includes("wf check");
+}
+function lvAdjustChecking(delta) {
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || k === STORAGE_KEY) continue;
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw || (raw[0] !== "{" && raw[0] !== "[")) continue;
+      const data = JSON.parse(raw);
+      let hit = null;
+      function walk(node, d) {
+        if (hit || !node || typeof node !== "object" || d > 6) return;
+        if (lvIsCheckingAccount(node)) {
+          for (const f of ["cashBalance", "cash", "balance", "currentBalance", "amount"]) {
+            if (f in node && node[f] !== "" && Number.isFinite(Number(String(node[f]).replace(/[^0-9.-]+/g, "")))) {
+              node[f] = Number(String(node[f]).replace(/[^0-9.-]+/g, "")) + delta;
+              hit = String(node.name || node.label || node.title || k);
+              return;
+            }
+          }
+        }
+        if (Array.isArray(node)) node.forEach(n => walk(n, d + 1));
+        else Object.keys(node).forEach(prop => walk(node[prop], d + 1));
+      }
+      walk(data, 0);
+      if (hit) {
+        localStorage.setItem(k, JSON.stringify(data));
+        return { ok: true, label: hit };
+      }
+    } catch (_) {}
+  }
+  return { ok: false };
+}
 
   function formatMoney(n) {
     const val = Number(n) || 0;
@@ -145,7 +183,7 @@
       note: String((opts && opts.note) || "").trim()
     };
 
-    let cashAdjusted = false;
+    const cashSync = lvAdjustChecking(mode === "transfer_to_savings" ? -amt : mode === "transfer_from_savings" ? amt : 0); let cashAdjusted = cashSync.ok;
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
@@ -176,10 +214,7 @@
       }
     } catch (_) {}
 
-    if (!cashAdjusted) {
-      if (mode === "add" || mode === "transfer_to_savings") state.savingsBalance += amt;
-      if (mode === "subtract" || mode === "transfer_from_savings") state.savingsBalance -= amt;
-    }
+    
 
     state.transfers.unshift(entry);
     saveSavingsState(state);
