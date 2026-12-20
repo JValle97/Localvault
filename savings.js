@@ -201,28 +201,29 @@ function lvPatchVisibleBalances() {
     const state = loadSavingsState();
     const savVal = formatMoney(state.savingsBalance);
 
-    const cards = Array.from(document.querySelectorAll("div, section, article"));
-    for (const el of cards) {
-      if (el.children.length > 4) continue;
-      const txt = (el.textContent || "").trim();
-      if (/^Savings\s*\$[0-9,]+(\.[0-9]{2})?$/i.test(txt)) {
-        const amtNode = Array.from(el.querySelectorAll("*")).find(
-          (n) => n.children.length === 0 && /^\$[0-9,]+(\.[0-9]{2})?$/.test((n.textContent || "").trim())
-        );
-        if (amtNode && amtNode.textContent !== savVal) amtNode.textContent = savVal;
-      }
-      if (/^Main Checking/i.test(txt) && /\$[0-9,]+(\.[0-9]{2})?/.test(txt)) {
-        const last = state.transfers && state.transfers[0];
-        if (last && typeof last.checkingDelta === "number") {
-          const amtNode = Array.from(el.querySelectorAll("*")).find(
-            (n) => n.children.length === 0 && /^\$[0-9,]+(\.[0-9]{2})?$/.test((n.textContent || "").trim())
-          );
-          if (amtNode && !amtNode.dataset.lvPatchedId) {
-            amtNode.dataset.lvPatchedId = last.id || "patched";
-          }
-        }
+    const savBoxAmt = document.getElementById("lv-savings-amount");
+    if (savBoxAmt && savBoxAmt.textContent !== savVal) {
+      savBoxAmt.textContent = savVal;
+    }
+
+    const labelNodes = Array.from(document.querySelectorAll("*")).filter(
+      (el) => el.children.length === 0 && /^savings$/i.test((el.textContent || "").trim())
+    );
+
+    for (const lbl of labelNodes) {
+      const card = lbl.parentElement;
+      if (!card) continue;
+      const moneyNodes = Array.from(card.querySelectorAll("*")).filter(
+        (n) => n.children.length === 0 && /^\$[\d,]+(\.\d{2})?$/.test((n.textContent || "").trim())
+      );
+      if (moneyNodes.length > 0) {
+        const target = moneyNodes[moneyNodes.length - 1];
+        target.id = target.id || "lv-savings-amount";
+        if (target.textContent !== savVal) target.textContent = savVal;
       }
     }
+  } catch (_) {}
+}
 
     const savBoxAmt = document.getElementById("lv-savings-amount");
     if (savBoxAmt && savBoxAmt.textContent !== savVal) savBoxAmt.textContent = savVal;
@@ -393,7 +394,7 @@ function renderSavingsBox() {
             ") recorded" +
             (res.cashAdjusted ? " \u2014 Checking synced." : ".");
           if (res.entry && res.entry.checkingDelta) { lvSyncVisibleCheckingCard(res.entry.checkingDelta); }
-          setTimeout(lvPatchVisibleBalances, 80);
+          lvPatchVisibleBalances(); setTimeout(lvPatchVisibleBalances, 80); setTimeout(lvPatchVisibleBalances, 300);
           showConfirmation(status, msg, false);
         });
       }
