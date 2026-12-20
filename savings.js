@@ -121,15 +121,26 @@
     return { ok: true, state: state, cashAdjusted: cashAdjusted };
   }
 
+  function findLogAnchor() {
+    // Prefer the "Save Entry" button's parent card so the panel sits right inside the Log form
+    const buttons = Array.from(document.querySelectorAll("button"));
+    const saveBtn = buttons.find((b) => /save entry/i.test((b.textContent || "").trim()));
+    if (saveBtn) {
+      return saveBtn.closest("form, [role='dialog'], .rounded-2xl, .card, .panel") || saveBtn.parentElement;
+    }
+
+    const dialogs = Array.from(document.querySelectorAll("form, [role='dialog'], .modal, .sheet"));
+    return dialogs.find(
+      (el) =>
+        /Log/i.test(el.textContent || "") &&
+        el.querySelector("input[type='number'], input[inputmode='decimal']")
+    );
+  }
+
   function injectLogControls() {
     try {
       if (document.getElementById("lv-savings-panel")) return;
-      const dialogs = Array.from(document.querySelectorAll("form, [role='dialog'], .modal, .sheet"));
-      const logContainer = dialogs.find(
-        (el) =>
-          /Log/i.test(el.textContent || "") &&
-          el.querySelector("input[type='number'], input[inputmode='decimal']")
-      );
+      const logContainer = findLogAnchor();
       if (!logContainer) return;
 
       const panel = document.createElement("div");
