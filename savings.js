@@ -1,43 +1,5 @@
-(function () {
+﻿(function () {
   const STORAGE_KEY = "localvault_savings_v1";
-function lvIsCheckingAccount(obj) {
-  if (!obj || typeof obj !== "object") return false;
-  const name = String(obj.name || obj.label || obj.title || obj.account || "").toLowerCase();
-  const type = String(obj.type || obj.kind || obj.category || "").toLowerCase();
-  return type.includes("check") || name.includes("checking") || name.includes("wf check");
-}
-function lvAdjustChecking(delta) {
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (!k || k === STORAGE_KEY) continue;
-    try {
-      const raw = localStorage.getItem(k);
-      if (!raw || (raw[0] !== "{" && raw[0] !== "[")) continue;
-      const data = JSON.parse(raw);
-      let hit = null;
-      function walk(node, d) {
-        if (hit || !node || typeof node !== "object" || d > 6) return;
-        if (lvIsCheckingAccount(node)) {
-          for (const f of ["cashBalance", "cash", "balance", "currentBalance", "amount"]) {
-            if (f in node && node[f] !== "" && Number.isFinite(Number(String(node[f]).replace(/[^0-9.-]+/g, "")))) {
-              node[f] = Number(String(node[f]).replace(/[^0-9.-]+/g, "")) + delta;
-              hit = String(node.name || node.label || node.title || k);
-              return;
-            }
-          }
-        }
-        if (Array.isArray(node)) node.forEach(n => walk(n, d + 1));
-        else Object.keys(node).forEach(prop => walk(node[prop], d + 1));
-      }
-      walk(data, 0);
-      if (hit) {
-        localStorage.setItem(k, JSON.stringify(data));
-        return { ok: true, label: hit };
-      }
-    } catch (_) {}
-  }
-  return { ok: false };
-}
 
   function formatMoney(n) {
     const val = Number(n) || 0;
@@ -159,85 +121,13 @@ function lvAdjustChecking(delta) {
     } catch (_) {}
   }
 
-  function lvSyncVisibleCheckingCard(delta) {
-  try {
-    if (!delta) return;
-    const nodes = Array.from(document.querySelectorAll("*")).filter(
-      (el) => el.children.length === 0 && /\$[0-9,]+(\.[0-9]{2})?/.test((el.textContent || "").trim())
-    );
-    for (const el of nodes) {
-      const parentText = (el.parentElement && el.parentElement.textContent) || "";
-      if (/cash\s*\/\s*checking|main checking|checking/i.test(parentText)) {
-        const raw = (el.textContent || "").trim();
-        const num = Number(raw.replace(/[^0-9.-]+/g, ""));
-        if (Number.isFinite(num)) {
-          el.textContent = formatMoney(num + delta);
-          break;
-        }
-      }
-    }
-    const navButtons = Array.from(document.querySelectorAll("button, [role='tab'], a"));
-    const homeTab = navButtons.find((b) => /^home$/i.test((b.textContent || "").trim()));
-    /* skip synthetic tab click to avoid render stall */
-  } catch (_) {}
-}
-
-function lvTriggerUiRefresh() {
-  try {
-    for (const fnName of ["renderAll", "render", "renderApp", "renderHome", "updateUI", "refreshUI", "loadState"]) {
-      if (typeof window[fnName] === "function") {
-        try { window[fnName](); } catch (_) {}
-      }
-    }
-    try { window.dispatchEvent(new Event("storage")); } catch (_) {}
-  } catch (_) {}
-  renderSavingsBox();
-  setTimeout(renderSavingsBox, 120);
-  setTimeout(renderSavingsBox, 450);
-}
-
-function lvPatchVisibleBalances() {
-  try {
-    const state = loadSavingsState();
-    const savVal = formatMoney(state.savingsBalance);
-
-    const savBoxAmt = document.getElementById("lv-savings-amount");
-    if (savBoxAmt && savBoxAmt.textContent !== savVal) {
-      savBoxAmt.textContent = savVal;
-    }
-
-    const labelNodes = Array.from(document.querySelectorAll("*")).filter(
-      (el) => el.children.length === 0 && /^savings$/i.test((el.textContent || "").trim())
-    );
-
-    for (const lbl of labelNodes) {
-      const card = lbl.parentElement;
-      if (!card) continue;
-      const moneyNodes = Array.from(card.querySelectorAll("*")).filter(
-        (n) => n.children.length === 0 && /^\$[\d,]+(\.\d{2})?$/.test((n.textContent || "").trim())
-      );
-      if (moneyNodes.length > 0) {
-        const target = moneyNodes[moneyNodes.length - 1];
-        target.id = target.id || "lv-savings-amount";
-        if (target.textContent !== savVal) target.textContent = savVal;
-      }
-    }
-  } catch (_) {}
-}
-
-    const savBoxAmt = document.getElementById("lv-savings-amount");
-    if (savBoxAmt && savBoxAmt.textContent !== savVal) savBoxAmt.textContent = savVal;
-  } catch (_) {}
-}
-
-function renderSavingsBox() {
+  function renderSavingsBox() {
     try {
       ensureSavingsBox();
       const state = loadSavingsState();
       const amtEl = document.getElementById("lv-savings-amount");
       if (amtEl) amtEl.textContent = formatMoney(state.savingsBalance);
       renderSavingsActivity();
-      lvPatchVisibleBalances();
     } catch (_) {}
   }
 
@@ -255,7 +145,7 @@ function renderSavingsBox() {
       note: String((opts && opts.note) || "").trim()
     };
 
-    const cashSync = lvAdjustChecking(mode === "transfer_to_savings" ? -amt : mode === "transfer_from_savings" ? amt : 0); let cashAdjusted = cashSync.ok;
+    let cashAdjusted = false;
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
@@ -286,7 +176,10 @@ function renderSavingsBox() {
       }
     } catch (_) {}
 
-    
+    if (!cashAdjusted) {
+      if (mode === "add" || mode === "transfer_to_savings") state.savingsBalance += amt;
+      if (mode === "subtract" || mode === "transfer_from_savings") state.savingsBalance -= amt;
+    }
 
     state.transfers.unshift(entry);
     saveSavingsState(state);
@@ -337,7 +230,6 @@ function renderSavingsBox() {
     try {
       if (document.getElementById("lv-savings-panel")) {
         renderSavingsActivity();
-      lvPatchVisibleBalances();
         return;
       }
       const logContainer = findLogAnchor();
@@ -367,7 +259,6 @@ function renderSavingsBox() {
         "</div>";
       logContainer.appendChild(panel);
       renderSavingsActivity();
-      lvPatchVisibleBalances();
 
       const btn = document.getElementById("lv-sav-apply");
       if (btn) {
@@ -393,8 +284,6 @@ function renderSavingsBox() {
             formatMoney(res.entry.amount) +
             ") recorded" +
             (res.cashAdjusted ? " \u2014 Checking synced." : ".");
-          if (res.entry && res.entry.checkingDelta) { lvSyncVisibleCheckingCard(res.entry.checkingDelta); }
-          lvPatchVisibleBalances(); setTimeout(lvPatchVisibleBalances, 80); setTimeout(lvPatchVisibleBalances, 300);
           showConfirmation(status, msg, false);
         });
       }
@@ -405,10 +294,6 @@ function renderSavingsBox() {
     renderSavingsBox();
     injectLogControls();
   }
-
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) setTimeout(tick, 100);
-  });
 
   window.addEventListener("load", function () {
     tick();
