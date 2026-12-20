@@ -1,4 +1,4 @@
-﻿(function () {
+(function () {
   const STORAGE_KEY = "localvault_savings_v1";
 
   function formatMoney(n) {
@@ -177,6 +177,12 @@
     } catch (_) {}
 
     if (!cashAdjusted) {
+            const lvDelta =
+        mode === "transfer_to_savings" ? -amt :
+        mode === "transfer_from_savings" ? amt : 0;
+      if (lvDelta !== 0 && typeof window.LocalVaultAdjustChecking === "function") {
+        cashAdjusted = Boolean(window.LocalVaultAdjustChecking(lvDelta));
+      }
       if (mode === "add" || mode === "transfer_to_savings") state.savingsBalance += amt;
       if (mode === "subtract" || mode === "transfer_from_savings") state.savingsBalance -= amt;
     }

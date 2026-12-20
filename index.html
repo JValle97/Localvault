@@ -854,6 +854,19 @@
         showToast('Storage error: ' + err.message, true);
       }
     }
+      window.LocalVaultAdjustChecking = function (delta) {
+        const amt = Number(delta);
+        if (!Number.isFinite(amt) || amt === 0 || !state || !Array.isArray(state.cards)) return false;
+        const card =
+          state.cards.find(c => c.id === 'c_chk') ||
+          state.cards.find(c => c.type === 'debit' && /checking/i.test(c.name || '')) ||
+          state.cards.find(c => c.type === 'debit');
+        if (!card) return false;
+        card.balance = Number((Number(card.balance || 0) + amt).toFixed(2));
+        saveState();
+        if (typeof renderAll === 'function') renderAll();
+        return true;
+      };
     // AUTO_SYNC_PATCH_V1
     let __lvAutoSyncTimer = null;
     let __lvSyncInFlight = false;
@@ -2555,6 +2568,6 @@
       };
     }
 </script>
-<script src="./savings.js?v=2.9"></script>
+<script src="./savings.js?v=2.9.2"></script>
 </body>
 </html>
