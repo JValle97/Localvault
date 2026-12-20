@@ -1,6 +1,58 @@
 (function () {
   const STORAGE_KEY = "localvault_savings_v1";
 
+window.__lvLastCheckingSync = { ok: false, reason: "not-run" };
+function lvAdjustCheckingDirect(delta) {
+  if (!delta || !Number.isFinite(delta)) return { ok: false, reason: "zero-delta" };
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k !== STORAGE_KEY) keys.push(k);
+  }
+  for (const k of keys) {
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw || (raw[0] !== "{" && raw[0] !== "[")) continue;
+      const data = JSON.parse(raw);
+      let hit = null;
+      const seen = new WeakSet();
+      function scan(node, path) {
+        if (hit || !node || typeof node !== "object" || seen.has(node)) return;
+        seen.add(node);
+        const label = (String(node.name || node.label || node.title || "") + " " + String(node.type || "")).toLowerCase();
+        if (/main checking|checking\s*\/\s*debit|account.*check/.test(label)) {
+          for (const field of ["balance", "cashBalance", "cash", "currentBalance", "amount"]) {
+            if (Object.prototype.hasOwnProperty.call(node, field)) {
+              const val = Number(String(node[field]).replace(/[^0-9.-]+/g, ""));
+              if (Number.isFinite(val)) {
+                const nextVal = Number((val + delta).toFixed(2));
+                node[field] = nextVal;
+                hit = { key: k, path: path, field: field, before: val, after: nextVal };
+                return;
+              }
+            }
+          }
+        }
+        if (Array.isArray(node)) {
+          node.forEach((item, idx) => scan(item, path + "[" + idx + "]"));
+        } else {
+          Object.keys(node).forEach((prop) => scan(node[prop], path + "." + prop));
+        }
+      }
+      scan(data, "$");
+      if (hit) {
+        localStorage.setItem(k, JSON.stringify(data));
+        window.__lvLastCheckingSync = Object.assign({ ok: true }, hit);
+        return window.__lvLastCheckingSync;
+      }
+    } catch (err) {
+      window.__lvLastCheckingSync = { ok: false, key: k, reason: String(err) };
+    }
+  }
+  window.__lvLastCheckingSync = { ok: false, reason: "no-matching-checking-record", keys: keys };
+  return window.__lvLastCheckingSync;
+}
+
 function lvIsCheckingAccount(obj) {
   if (!obj || typeof obj !== "object") return false;
   const name = String(obj.name || obj.label || obj.title || obj.account || "").toLowerCase();
@@ -8,7 +60,7 @@ function lvIsCheckingAccount(obj) {
   return type.includes("check") || name.includes("checking") || name.includes("main checking");
 }
 
-function lvAdjustCheckingInStorage(delta) {
+function lvAdjustCheckingDirect(delta) {
   if (!delta || !Number.isFinite(delta)) return { ok: false };
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
