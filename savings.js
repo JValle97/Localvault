@@ -1,128 +1,5 @@
-(function () {
+﻿(function () {
   const STORAGE_KEY = "localvault_savings_v1";
-
-window.__lvLastCheckingSync = { ok: false, reason: "not-run" };
-function lvAdjustCheckingDirect(delta) {
-  if (!delta || !Number.isFinite(delta)) return { ok: false, reason: "zero-delta" };
-  const keys = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (k && k !== STORAGE_KEY) keys.push(k);
-  }
-  for (const k of keys) {
-    try {
-      const raw = localStorage.getItem(k);
-      if (!raw || (raw[0] !== "{" && raw[0] !== "[")) continue;
-      const data = JSON.parse(raw);
-      let hit = null;
-      const seen = new WeakSet();
-      function scan(node, path) {
-        if (hit || !node || typeof node !== "object" || seen.has(node)) return;
-        seen.add(node);
-        const label = (String(node.name || node.label || node.title || "") + " " + String(node.type || "")).toLowerCase();
-        if (/main checking|checking\s*\/\s*debit|account.*check/.test(label)) {
-          for (const field of ["balance", "cashBalance", "cash", "currentBalance", "amount"]) {
-            if (Object.prototype.hasOwnProperty.call(node, field)) {
-              const val = Number(String(node[field]).replace(/[^0-9.-]+/g, ""));
-              if (Number.isFinite(val)) {
-                const nextVal = Number((val + delta).toFixed(2));
-                node[field] = nextVal;
-                hit = { key: k, path: path, field: field, before: val, after: nextVal };
-                return;
-              }
-            }
-          }
-        }
-        if (Array.isArray(node)) {
-          node.forEach((item, idx) => scan(item, path + "[" + idx + "]"));
-        } else {
-          Object.keys(node).forEach((prop) => scan(node[prop], path + "." + prop));
-        }
-      }
-      scan(data, "$");
-      if (hit) {
-        localStorage.setItem(k, JSON.stringify(data));
-        window.__lvLastCheckingSync = Object.assign({ ok: true }, hit);
-        return window.__lvLastCheckingSync;
-      }
-    } catch (err) {
-      window.__lvLastCheckingSync = { ok: false, key: k, reason: String(err) };
-    }
-  }
-  window.__lvLastCheckingSync = { ok: false, reason: "no-matching-checking-record", keys: keys };
-  return window.__lvLastCheckingSync;
-}
-
-function lvIsCheckingAccount(obj) {
-  if (!obj || typeof obj !== "object") return false;
-  const name = String(obj.name || obj.label || obj.title || obj.account || "").toLowerCase();
-  const type = String(obj.type || obj.kind || obj.category || "").toLowerCase();
-  return type.includes("check") || name.includes("checking") || name.includes("main checking");
-}
-
-function lvAdjustCheckingDirect(delta) {
-  if (!delta || !Number.isFinite(delta)) return { ok: false };
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (!k || k === STORAGE_KEY) continue;
-    try {
-      const raw = localStorage.getItem(k);
-      if (!raw || (raw[0] !== "{" && raw[0] !== "[")) continue;
-      const data = JSON.parse(raw);
-      let matched = null;
-
-      function walk(node, depth) {
-        if (matched || !node || typeof node !== "object" || depth > 6) return;
-        if (lvIsCheckingAccount(node)) {
-          for (const field of ["cashBalance", "cash", "balance", "currentBalance", "amount"]) {
-            if (Object.prototype.hasOwnProperty.call(node, field)) {
-              const current = Number(String(node[field]).replace(/[^0-9.-]+/g, ""));
-              if (Number.isFinite(current)) {
-                node[field] = Number((current + delta).toFixed(2));
-                matched = String(node.name || node.label || node.title || k);
-                return;
-              }
-            }
-          }
-        }
-        if (Array.isArray(node)) {
-          for (let j = 0; j < node.length; j++) walk(node[j], depth + 1);
-        } else {
-          for (const prop of Object.keys(node)) walk(node[prop], depth + 1);
-        }
-      }
-
-      walk(data, 0);
-      if (matched) {
-        localStorage.setItem(k, JSON.stringify(data));
-        return { ok: true, label: matched, key: k };
-      }
-    } catch (_) {}
-  }
-  return { ok: false };
-}
-
-function lvPatchCheckingDom(delta) {
-  if (!delta || !Number.isFinite(delta)) return;
-  try {
-    const labels = Array.from(document.querySelectorAll("*")).filter(
-      (el) => el.children.length === 0 && /^(cash\s*\/\s*checking|main checking)$/i.test((el.textContent || "").trim())
-    );
-    for (const lbl of labels) {
-      const container = lbl.parentElement;
-      if (!container) continue;
-      const moneyEl = Array.from(container.querySelectorAll("*")).find(
-        (n) => n.children.length === 0 && /^\$[\d,]+(\.\d{2})?$/.test((n.textContent || "").trim())
-      );
-      if (moneyEl) {
-        const current = Number(String(moneyEl.textContent).replace(/[^0-9.-]+/g, ""));
-        if (Number.isFinite(current)) {
-          moneyEl.textContent = formatMoney(current + delta);
-        }
-      }
-    }
-  } catch (_) {}
-}
 
   function formatMoney(n) {
     const val = Number(n) || 0;
@@ -270,20 +147,32 @@ function lvPatchCheckingDom(delta) {
 
     let cashAdjusted = false;
     try {
-      const delta =
-        mode === "transfer_to_savings" ? -amt :
-        mode === "transfer_from_savings" ? amt : 0;
-
-      if (delta !== 0 && typeof window.LocalVaultAdjustChecking === "function") {
-        cashAdjusted = Boolean(window.LocalVaultAdjustChecking(delta));
-      }
-
-      if (mode === "transfer_to_savings" || mode === "add") {
-        state.savingsBalance = Number((Number(state.savingsBalance || 0) + amt).toFixed(2));
-      } else if (mode === "transfer_from_savings" || mode === "subtract") {
-        state.savingsBalance = Number((Number(state.savingsBalance || 0) - amt).toFixed(2));
-      }
-    } catch (_) {}
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || k === STORAGE_KEY) continue;
+        try {
+          const obj = JSON.parse(localStorage.getItem(k));
+          if (obj && typeof obj === "object" && ("cashBalance" in obj || "cash" in obj)) {
+            const key = "cashBalance" in obj ? "cashBalance" : "cash";
+            const curCash = Number(obj[key]) || 0;
+            if (mode === "transfer_to_savings") {
+              obj[key] = curCash - amt;
+              state.savingsBalance += amt;
+              cashAdjusted = true;
+            } else if (mode === "transfer_from_savings") {
+              obj[key] = curCash + amt;
+              state.savingsBalance -= amt;
+              cashAdjusted = true;
+            } else if (mode === "add") {
+              state.savingsBalance += amt;
+            } else if (mode === "subtract") {
+              state.savingsBalance -= amt;
+            }
+            if ("savingsBalance" in obj) obj.savingsBalance = state.savingsBalance;
+            localStorage.setItem(k, JSON.stringify(obj));
+            break;
+          }
+        } catch (_) {}
       }
     } catch (_) {}
 
