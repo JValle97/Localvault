@@ -159,7 +159,32 @@ function lvAdjustChecking(delta) {
     } catch (_) {}
   }
 
-  function lvTriggerUiRefresh() {
+  function lvSyncVisibleCheckingCard(delta) {
+  try {
+    if (!delta) return;
+    const nodes = Array.from(document.querySelectorAll("*")).filter(
+      (el) => el.children.length === 0 && /\$[0-9,]+(\.[0-9]{2})?/.test((el.textContent || "").trim())
+    );
+    for (const el of nodes) {
+      const parentText = (el.parentElement && el.parentElement.textContent) || "";
+      if (/cash\s*\/\s*checking|main checking|checking/i.test(parentText)) {
+        const raw = (el.textContent || "").trim();
+        const num = Number(raw.replace(/[^0-9.-]+/g, ""));
+        if (Number.isFinite(num)) {
+          el.textContent = formatMoney(num + delta);
+          break;
+        }
+      }
+    }
+    const navButtons = Array.from(document.querySelectorAll("button, [role='tab'], a"));
+    const homeTab = navButtons.find((b) => /^home$/i.test((b.textContent || "").trim()));
+    if (homeTab && homeTab.dataset && homeTab.dataset.lvActive === "true") {
+      homeTab.click();
+    }
+  } catch (_) {}
+}
+
+function lvTriggerUiRefresh() {
   try {
     for (const fnName of ["renderAll", "render", "renderApp", "renderHome", "updateUI", "refreshUI", "loadState"]) {
       if (typeof window[fnName] === "function") {
@@ -169,6 +194,7 @@ function lvAdjustChecking(delta) {
     try { window.dispatchEvent(new Event("storage")); } catch (_) {}
   } catch (_) {}
   renderSavingsBox();
+  try { const last = loadSavingsState().transfers[0]; if (last && last.checkingDelta) lvSyncVisibleCheckingCard(last.checkingDelta); } catch (_) {}
   setTimeout(renderSavingsBox, 120);
   setTimeout(renderSavingsBox, 450);
 }
@@ -233,6 +259,7 @@ function renderSavingsBox() {
     state.transfers.unshift(entry);
     saveSavingsState(state);
     renderSavingsBox();
+  try { const last = loadSavingsState().transfers[0]; if (last && last.checkingDelta) lvSyncVisibleCheckingCard(last.checkingDelta); } catch (_) {}
     return { ok: true, state: state, entry: entry, cashAdjusted: cashAdjusted };
   }
 
@@ -341,6 +368,7 @@ function renderSavingsBox() {
 
   function tick() {
     renderSavingsBox();
+  try { const last = loadSavingsState().transfers[0]; if (last && last.checkingDelta) lvSyncVisibleCheckingCard(last.checkingDelta); } catch (_) {}
     injectLogControls();
   }
 
