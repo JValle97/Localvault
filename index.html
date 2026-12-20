@@ -59,6 +59,8 @@
   </script>
 </head>
 <body class="min-h-screen antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+<div id="lvTestModeBar" class="sticky top-0 z-40 flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold border-b border-zinc-800 bg-zinc-950/95 backdrop-blur"><span id="lvTestModeLabel" class="text-zinc-400">Mode: Live</span><button type="button" onclick="window.LocalVaultToggleTestMode()" id="lvTestModeBtn" class="px-2.5 py-1 rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-200">Enable Test Mode</button></div>
+
 
   <div class="mx-auto min-h-screen max-w-md bg-[#09090b] relative flex flex-col">
 
@@ -770,7 +772,7 @@
   <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-zinc-900 border border-emerald-500/40 text-xs font-semibold text-white shadow-xl"></div>
 
   <script>
-    const STORE_KEY = 'localvault_finance_v1';
+    const LV_TEST_FLAG = 'localvault_test_mode_v1'; const LV_IS_TEST_MODE = localStorage.getItem(LV_TEST_FLAG) === '1'; const STORE_KEY = LV_IS_TEST_MODE ? 'localvault_finance_v1_test' : 'localvault_finance_v1';
     const IDB_NAME = 'localvault_receipts_db';
     const IDB_STORE = 'receipts';
     const COLOR_PRESETS = ['#10b981', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#ef4444', '#84cc16'];
@@ -2568,6 +2570,120 @@
       };
     }
 </script>
-<script src="./savings.js?v=2.9.2"></script>
+<script>
+function lvUpdateTestModeBanner() {
+  const lbl = document.getElementById('lvTestModeLabel');
+  const btn = document.getElementById('lvTestModeBtn');
+  const bar = document.getElementById('lvTestModeBar');
+  if (!lbl || !btn || !bar) return;
+  if (LV_IS_TEST_MODE) {
+    bar.className = 'sticky top-0 z-40 flex items-center justify-between px-3 py-1.5 text-[11px] font-bold border-b border-amber-500/40 bg-amber-500/15 text-amber-200 backdrop-blur';
+    lbl.textContent = 'TEST MODE - LOCAL ONLY (Sheets Sync Disabled)';
+    btn.textContent = 'Exit Test Mode';
+  } else {
+    bar.className = 'sticky top-0 z-40 flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold border-b border-zinc-800 bg-zinc-950/95 backdrop-blur';
+    lbl.textContent = 'Mode: Live';
+    btn.textContent = 'Enable Test Mode';
+  }
+}
+window.LocalVaultToggleTestMode = function () {
+  const next = !LV_IS_TEST_MODE;
+  if (next) {
+    if (!localStorage.getItem('localvault_finance_v1_test') && localStorage.getItem('localvault_finance_v1')) {
+      localStorage.setItem('localvault_finance_v1_test', localStorage.getItem('localvault_finance_v1'));
+    }
+    if (!localStorage.getItem('localvault_savings_v1_test') && localStorage.getItem('localvault_savings_v1')) {
+      localStorage.setItem('localvault_savings_v1_test', localStorage.getItem('localvault_savings_v1'));
+    }
+    localStorage.setItem(LV_TEST_FLAG, '1');
+  } else {
+    localStorage.removeItem(LV_TEST_FLAG);
+  }
+  location.reload();
+};
+window.LocalVaultSyncSavingsToState = function (savState) {
+  if (!savState || typeof savState !== 'object' || !state) return;
+  state.savings = { savingsBalance: Number(savState.savingsBalance) || 0, transfers: Array.isArray(savState.transfers) ? savState.transfers.slice(0, 100) : [], _updatedAt: Date.now() };
+  state._updatedAt = Date.now();
+  saveState();
+};
+window.LocalVaultSkipBill = function (billId) {
+  const b = state.bills.find(function (x) { return x.id === billId; });
+  if (!b) return;
+  b.paid = true; b.skipped = true; b.updatedAt = Date.now(); state._updatedAt = Date.now();
+  saveState(); renderAll();
+  if (typeof showToast === 'function') showToast('Bill skipped (no balance change)');
+};
+function lvMergeById(localArr, remoteArr) {
+  const map = new Map();
+  (Array.isArray(remoteArr) ? remoteArr : []).forEach(function (item) { if (item && item.id) map.set(item.id, item); });
+  (Array.isArray(localArr) ? localArr : []).forEach(function (item) {
+    if (!item || !item.id) return;
+    const prev = map.get(item.id);
+    if (!prev || Number(item.updatedAt || 0) >= Number(prev.updatedAt || 0)) map.set(item.id, item);
+  });
+  return Array.from(map.values());
+}
+window.LocalVaultMergeStates = function (localS, remoteS) {
+  if (!remoteS || typeof remoteS !== 'object') return localS;
+  const merged = Object.assign({}, remoteS, localS);
+  merged.cards = lvMergeById(localS.cards, remoteS.cards);
+  merged.bills = lvMergeById(localS.bills, remoteS.bills);
+  merged.transactions = lvMergeById(localS.transactions, remoteS.transactions);
+  const ls = (localS && localS.savings) || { savingsBalance: 0, transfers: [] };
+  const rs = (remoteS && remoteS.savings) || { savingsBalance: 0, transfers: [] };
+  merged.savings = {
+    savingsBalance: Number((Number(ls._updatedAt || 0) >= Number(rs._updatedAt || 0) ? ls.savingsBalance : rs.savingsBalance) || 0),
+    transfers: lvMergeById(ls.transfers, rs.transfers).sort(function (a, b) { return String(b.id || '').localeCompare(String(a.id || '')); }),
+    _updatedAt: Math.max(Number(ls._updatedAt || 0), Number(rs._updatedAt || 0))
+  };
+  merged._updatedAt = Math.max(Number(localS._updatedAt || 0), Number(remoteS._updatedAt || 0), Date.now());
+  return merged;
+};
+async function lvPullAndMergeBeforePush() {
+  const cfg = getSheetsSyncConfig();
+  if (!cfg.url || !cfg.token) return;
+  try {
+    const sep = cfg.url.includes('?') ? '&' : '?';
+    const r = await fetch(cfg.url + sep + 'token=' + encodeURIComponent(cfg.token));
+    const d = await r.json();
+    if (d && d.ok && d.state) {
+      state = window.LocalVaultMergeStates(state, d.state);
+      if (window.LocalVaultSavings && typeof window.LocalVaultSavings.applyRemote === 'function') window.LocalVaultSavings.applyRemote(state.savings);
+      __lvSuppressAutoSync = true; __lvOrigSaveState(); __lvSuppressAutoSync = false;
+      renderAll();
+    }
+  } catch (_) {}
+}
+const __lvOrigPushSilent = typeof pushToSheetsSilent === 'function' ? pushToSheetsSilent : null;
+if (__lvOrigPushSilent) pushToSheetsSilent = async function (reason, useKeepalive) { if (LV_IS_TEST_MODE) return; await lvPullAndMergeBeforePush(); return __lvOrigPushSilent(reason || 'auto', Boolean(useKeepalive)); };
+const __lvOrigPushManual = typeof pushToSheets === 'function' ? pushToSheets : null;
+if (__lvOrigPushManual) pushToSheets = async function () { if (LV_IS_TEST_MODE) { showToast('Test Mode active - Sheets push blocked', true); return; } await lvPullAndMergeBeforePush(); return __lvOrigPushManual(); };
+const __lvOrigPull = typeof pullFromSheets === 'function' ? pullFromSheets : null;
+if (__lvOrigPull) pullFromSheets = async function () { if (LV_IS_TEST_MODE) { showToast('Test Mode active - Sheets pull blocked', true); return; } await __lvOrigPull(); if (state && state.savings && window.LocalVaultSavings && typeof window.LocalVaultSavings.applyRemote === 'function') window.LocalVaultSavings.applyRemote(state.savings); };
+const __lvOrigRenderOverview = typeof renderOverview === 'function' ? renderOverview : null;
+if (__lvOrigRenderOverview) {
+  renderOverview = function () {
+    __lvOrigRenderOverview();
+    try {
+      const list = document.getElementById('ovUpcomingList');
+      if (!list) return;
+      list.querySelectorAll('button').forEach(function (btn) {
+        if ((btn.textContent || '').trim() !== 'Pay') return;
+        if (btn.parentElement && btn.parentElement.querySelector('.lv-skip-bill-btn')) return;
+        const m = (btn.getAttribute('onclick') || '').match(/'([^']+)'/);
+        if (!m) return;
+        const skipBtn = document.createElement('button');
+        skipBtn.type = 'button';
+        skipBtn.className = 'lv-skip-bill-btn px-2.5 py-1.5 rounded-lg bg-zinc-800 text-zinc-300 text-xs font-semibold hover:bg-zinc-700 ml-1.5';
+        skipBtn.textContent = 'Skip';
+        skipBtn.setAttribute('onclick', "window.LocalVaultSkipBill('" + m[1] + "')");
+        btn.parentElement.appendChild(skipBtn);
+      });
+    } catch (_) {}
+  };
+}
+window.addEventListener('load', lvUpdateTestModeBanner);
+</script><script src="./savings.js?v=2.9.3"></script>
 </body>
 </html>

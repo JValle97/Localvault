@@ -1,5 +1,5 @@
 (function () {
-  const STORAGE_KEY = "localvault_savings_v1";
+  const STORAGE_KEY = (localStorage.getItem("localvault_test_mode_v1") === "1") ? "localvault_savings_v1_test" : "localvault_savings_v1";
 
   function formatMoney(n) {
     const val = Number(n) || 0;
@@ -188,7 +188,7 @@
     }
 
     state.transfers.unshift(entry);
-    saveSavingsState(state);
+    saveSavingsState(state); if (typeof window.LocalVaultSyncSavingsToState === "function") window.LocalVaultSyncSavingsToState(state);
     renderSavingsBox();
     return { ok: true, state: state, entry: entry, cashAdjusted: cashAdjusted };
   }
@@ -323,6 +323,6 @@
   window.LocalVaultSavings = {
     loadSavingsState: loadSavingsState,
     applySavingsOperation: applySavingsOperation,
-    renderSavingsBox: renderSavingsBox
+    renderSavingsBox: renderSavingsBox, applyRemote: function (r) { if (!r || typeof r !== 'object') return; saveSavingsState({ savingsBalance: Number(r.savingsBalance) || 0, transfers: Array.isArray(r.transfers) ? r.transfers : [] }); renderSavingsBox(); }
   };
 })();
