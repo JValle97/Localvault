@@ -648,3 +648,136 @@ window.lvSyncHistoryMount = function() {
     if (typeof lvRenderTodos === "function") lvRenderTodos();
   }
 })();
+
+(function lvInstallActivityAndCalendarSwap() {
+  function lvRelabelNavTabs() {
+    document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
+      const tab = btn.dataset.tab;
+      const labelEl = btn.querySelector("span") || btn;
+      if (tab === "activity") {
+        if (labelEl.textContent.trim() === "Calendar") labelEl.textContent = "Activity";
+        btn.title = "Activity";
+      } else if (tab === "history") {
+        if (labelEl.textContent.trim() === "History") labelEl.textContent = "Calendar";
+        btn.title = "Calendar";
+      }
+    });
+  }
+
+  function lvRenderCalendarFormat() {
+    const host = document.getElementById("tab-history");
+    if (!host) return;
+
+    let calWrap = document.getElementById("lv-calendar-grid-wrap");
+    if (!calWrap) {
+      calWrap = document.createElement("div");
+      calWrap.id = "lv-calendar-grid-wrap";
+      calWrap.className = "rounded-2xl bg-zinc-900/90 border border-zinc-800 p-3.5 space-y-3 mb-3";
+      host.prepend(calWrap);
+    }
+
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const today = now.getDate();
+    const monthTitle = now.toLocaleString("en-US", { month: "long", year: "numeric" });
+
+    const cells = [];
+    for (let i = 0; i < firstDay; i++) {
+      cells.push('<div class="h-9 rounded-lg bg-zinc-950/40"></div>');
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const isToday = d === today;
+      cells.push(
+        `<button type="button" data-cal-day="${d}" class="h-9 rounded-lg text-xs font-medium flex items-center justify-center border ${
+          isToday
+            ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
+            : "bg-zinc-950/80 border-zinc-800/80 text-zinc-200 hover:border-zinc-600"
+        }">${d}</button>`
+      );
+    }
+
+    calWrap.innerHTML = `
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="text-sm font-semibold text-white">${monthTitle}</div>
+          <div class="text-[11px] text-zinc-400">Monthly Calendar View</div>
+        </div>
+        <span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300">Today: ${today}</span>
+      </div>
+      <div class="grid grid-cols-7 gap-1 text-center text-[10px] text-zinc-400 font-medium">
+        <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+      </div>
+      <div class="grid grid-cols-7 gap-1">${cells.join("")}</div>
+    `;
+  }
+
+  const prevSwitch = window.switchTab;
+  const swappedSwitch = function(tabName) {
+    const isActivity = tabName === "activity";
+    const isCalendar = tabName === "history" || tabName === "calendar";
+    const normalized = tabName === "calendar" ? "history" : tabName;
+
+    if (typeof prevSwitch === "function") {
+      prevSwitch(normalized);
+    }
+
+    const nav = document.querySelector("nav.fixed");
+    const main = nav && nav.parentElement && nav.parentElement.querySelector("main");
+    const tabActivity = document.getElementById("tab-activity");
+    const tabHistory = document.getElementById("tab-history");
+    const tabTasks = document.getElementById("tab-tasks");
+
+    if (isActivity) {
+      if (main) main.style.setProperty("display", "block", "important");
+      if (tabTasks) {
+        tabTasks.classList.add("hidden");
+        tabTasks.style.setProperty("display", "none", "important");
+      }
+      if (tabHistory) {
+        tabHistory.classList.add("hidden");
+        tabHistory.style.setProperty("display", "none", "important");
+      }
+      document.querySelectorAll('section[id^="tab-"]').forEach(sec => {
+        const show = sec.id === "tab-activity";
+        sec.classList.toggle("active", show);
+        sec.classList.toggle("hidden", !show);
+        sec.style.setProperty("display", show ? "block" : "none", "important");
+      });
+      if (typeof renderActivity === "function") renderActivity();
+    } else if (isCalendar) {
+      if (main) main.style.setProperty("display", "none", "important");
+      if (tabTasks) {
+        tabTasks.classList.add("hidden");
+        tabTasks.style.setProperty("display", "none", "important");
+      }
+      document.querySelectorAll('section[id^="tab-"]').forEach(sec => {
+        const show = sec.id === "tab-history";
+        sec.classList.toggle("active", show);
+        sec.classList.toggle("hidden", !show);
+        sec.style.setProperty("display", show ? "block" : "none", "important");
+      });
+      if (typeof window.lvSyncHistoryMount === "function") window.lvSyncHistoryMount();
+      lvRenderCalendarFormat();
+    }
+
+    lvRelabelNavTabs();
+    document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
+      const active = btn.dataset.tab === normalized;
+      btn.classList.toggle("text-emerald-400", active);
+      btn.classList.toggle("bg-emerald-500/10", active);
+      btn.classList.toggle("text-zinc-400", !active);
+    });
+  };
+
+  swappedSwitch.__lvTodoWrapped = true;
+  window.switchTab = swappedSwitch;
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", lvRelabelNavTabs);
+  } else {
+    lvRelabelNavTabs();
+  }
+})();
