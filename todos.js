@@ -1283,3 +1283,40 @@ window.lvSyncHistoryMount = function() {
     lvRelabelNavTabs();
   }
 })();
+
+// === LV_HOME_TODO_ORDER_GUARD ===
+(function lvOrderHomeTodoBetweenUpcomingAndBills() {
+  function placeTodoCard() {
+    const todoCard = document.getElementById("lvHomeTodoCard");
+    const upList = document.getElementById("ovUpcomingList");
+    if (!todoCard || !upList) return;
+
+    const upCard = upList.closest("section, article, div[class*='rounded-2xl'], div[class*='rounded-3xl']") || upList.parentElement;
+    if (!upCard || !upCard.parentElement) return;
+
+    const parent = upCard.parentElement;
+    if (todoCard.parentElement !== parent) {
+      parent.insertBefore(todoCard, upCard.nextSibling);
+      return;
+    }
+
+    if (upCard.nextElementSibling !== todoCard) {
+      parent.insertBefore(todoCard, upCard.nextSibling);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(placeTodoCard, 150));
+  } else {
+    setTimeout(placeTodoCard, 150);
+  }
+
+  if (typeof MutationObserver === "function" && document.body) {
+    let timer = null;
+    new MutationObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(placeTodoCard, 50);
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+})();
+// === /LV_HOME_TODO_ORDER_GUARD ===
