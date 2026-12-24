@@ -1,6 +1,6 @@
 {
-  "name": "LocalVault",
-  "short_name": "LocalVault",
+  "name": "MyHub",
+  "short_name": "MyHub",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
