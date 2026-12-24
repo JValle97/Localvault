@@ -2725,6 +2725,86 @@ window.lvRunMonthlyRollover = function () {
   } catch (_) {}
 };
 window.addEventListener('load', function () { lvUpdateTestModeBanner(); if (typeof window.lvRunMonthlyRollover === 'function') window.lvRunMonthlyRollover(); });
+(function () {
+  const DEV_PROF_KEY = 'localvault_device_default_profile_v1';
+  function lvGetDeviceDefaultProfileId() {
+    try {
+      const id = localStorage.getItem(DEV_PROF_KEY) || '';
+      if (id && state && Array.isArray(state.profiles) && state.profiles.some(p => p.id === id)) return id;
+    } catch (_) {}
+    return (state && state.activeProfileId) || (state && state.profiles && state.profiles[0] && state.profiles[0].id) || 'p_me';
+  }
+  window.lvGetDeviceDefaultProfileId = lvGetDeviceDefaultProfileId;
+
+  const origGetActiveMeta = typeof getActiveProfileMeta === 'function' ? getActiveProfileMeta : null;
+  if (origGetActiveMeta) {
+    getActiveProfileMeta = function () {
+      const profiles = Array.isArray(state?.profiles) ? state.profiles : [];
+      const effId = lvGetDeviceDefaultProfileId();
+      const active = profiles.find(p => p.id === effId) || profiles[0] || {};
+      return {
+        id: active.id || effId || 'p_me',
+        name: active.name || 'Default Profile',
+        initials: active.initials || 'DP'
+      };
+    };
+  }
+
+  const origSetDefault = typeof setDefaultProfile === 'function' ? setDefaultProfile : null;
+  if (origSetDefault) {
+    setDefaultProfile = function (id) {
+      try { localStorage.setItem(DEV_PROF_KEY, String(id || '')); } catch (_) {}
+      if (typeof populateDropdowns === 'function') populateDropdowns();
+      if (typeof renderProfilesList === 'function') renderProfilesList();
+      if (typeof renderTransactions === 'function') renderTransactions();
+      if (typeof showToast === 'function') {
+        const p = (state.profiles || []).find(x => x.id === id);
+        showToast(`Device default set to ${p ? p.name : id}`);
+      }
+    };
+  }
+
+  const origPopulate = typeof populateDropdowns === 'function' ? populateDropdowns : null;
+  if (origPopulate) {
+    populateDropdowns = function () {
+      origPopulate();
+      const effId = lvGetDeviceDefaultProfileId();
+      ['txProfile', 'payBillProfileSelect', 'editTxProfile'].forEach(selId => {
+        const el = document.getElementById(selId);
+        if (el && Array.isArray(state.profiles) && state.profiles.some(p => p.id === effId)) {
+          el.value = effId;
+        }
+      });
+    };
+  }
+
+  const origRenderProfiles = typeof renderProfilesList === 'function' ? renderProfilesList : null;
+  if (origRenderProfiles) {
+    renderProfilesList = function () {
+      origRenderProfiles();
+      const effId = lvGetDeviceDefaultProfileId();
+      const list = document.getElementById('profilesList');
+      if (!list) return;
+      list.querySelectorAll('div').forEach(row => {
+        const hasSetBtn = Array.from(row.querySelectorAll('button')).some(b => /set default/i.test(b.textContent || ''));
+        if (!hasSetBtn) return;
+        const nameEl = row.querySelector('span.font-semibold');
+        const name = (nameEl?.textContent || '').trim();
+        const prof = (state.profiles || []).find(p => p.name === name);
+        const isDevDef = prof && prof.id === effId;
+        const badge = row.querySelector('.lv-dev-default-badge');
+        if (isDevDef && !badge) {
+          const sp = document.createElement('span');
+          sp.className = 'lv-dev-default-badge text-[10px] text-sky-400 font-semibold';
+          sp.textContent = '(This Device)';
+          nameEl?.after(sp);
+        } else if (!isDevDef && badge) {
+          badge.remove();
+        }
+      });
+    };
+  }
+})();
 </script><script>
 </script>
 <script>const LV_PIN_KEY="localvault_admin_pin_hash_v1";let __lvAdminOk=false;async function lvHashPin(p){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("lv_pin:"+String(p)));return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,"0")).join("");}async function lvEnsurePin(){if(!localStorage.getItem(LV_PIN_KEY))localStorage.setItem(LV_PIN_KEY,await lvHashPin("1234"));}window.lvOpenAdminModal=async function(){await lvEnsurePin();const m=document.getElementById("lvAdminModal");if(!m)return;m.classList.remove("hidden");const g=document.getElementById("lvAdminPinGate"),p=document.getElementById("lvAdminPanel"),i=document.getElementById("lvAdminPinInput"),e=document.getElementById("lvAdminPinError");if(e)e.classList.add("hidden");if(__lvAdminOk){g.classList.add("hidden");p.classList.remove("hidden");lvFillAdmin();}else{g.classList.remove("hidden");p.classList.add("hidden");if(i){i.value="";i.focus();}}};window.lvCloseAdminModal=function(){document.getElementById("lvAdminModal")?.classList.add("hidden");};function lvFillAdmin(){const c=typeof getSheetsSyncConfig==="function"?getSheetsSyncConfig():{};if(document.getElementById("lvAdminSheetsUrl"))document.getElementById("lvAdminSheetsUrl").value=c.url||"";if(document.getElementById("lvAdminSheetsToken"))document.getElementById("lvAdminSheetsToken").value=c.token||"";if(document.getElementById("lvAdminDeviceLabel"))document.getElementById("lvAdminDeviceLabel").value=c.deviceLabel||(typeof getDefaultDeviceLabel==="function"?getDefaultDeviceLabel():"");if(document.getElementById("lvAdminTestStatus"))document.getElementById("lvAdminTestStatus").textContent=LV_IS_TEST_MODE?"Test Mode ON (sync blocked)":"Live Mode (sync enabled)";}window.lvUnlockAdmin=async function(){await lvEnsurePin();const pin=(document.getElementById("lvAdminPinInput")?.value||"").trim();const err=document.getElementById("lvAdminPinError");if(!/^\d{4}$/.test(pin)){if(err){err.textContent="Enter 4 digits.";err.classList.remove("hidden");}return;}if((await lvHashPin(pin))!==localStorage.getItem(LV_PIN_KEY)){if(err){err.textContent="Incorrect PIN.";err.classList.remove("hidden");}return;}__lvAdminOk=true;if(err)err.classList.add("hidden");document.getElementById("lvAdminPinGate")?.classList.add("hidden");document.getElementById("lvAdminPanel")?.classList.remove("hidden");lvFillAdmin();};window.lvChangeAdminPin=async function(){if(!__lvAdminOk)return;const p=(document.getElementById("lvAdminNewPin")?.value||"").trim();if(!/^\d{4}$/.test(p)){showToast("PIN must be 4 digits",true);return;}localStorage.setItem(LV_PIN_KEY,await lvHashPin(p));document.getElementById("lvAdminNewPin").value="";showToast("Admin PIN updated");};window.lvSaveAdminSync=function(){if(!__lvAdminOk)return;const prev=typeof getSheetsSyncConfig==="function"?getSheetsSyncConfig():{};const url=(document.getElementById("lvAdminSheetsUrl")?.value||"").trim(),token=(document.getElementById("lvAdminSheetsToken")?.value||"").trim(),deviceLabel=(document.getElementById("lvAdminDeviceLabel")?.value||"").trim();if(typeof SHEETS_CFG_KEY!=="undefined")localStorage.setItem(SHEETS_CFG_KEY,JSON.stringify(Object.assign({},prev,{url,token,deviceLabel})));if(document.getElementById("sheetsWebhookUrl"))document.getElementById("sheetsWebhookUrl").value=url;if(document.getElementById("sheetsSyncToken"))document.getElementById("sheetsSyncToken").value=token;if(document.getElementById("sheetsDeviceLabel"))document.getElementById("sheetsDeviceLabel").value=deviceLabel;showToast("Sync settings saved");};window.lvExportJson=function(){if(!__lvAdminOk)return;const b=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),mode:LV_IS_TEST_MODE?"test":"live",state},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="localvault-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();URL.revokeObjectURL(a.href);showToast("JSON exported");};window.lvImportJsonFile=function(inp){if(!__lvAdminOk||!inp?.files?.[0])return;const r=new FileReader();r.onload=function(){try{const parsed=JSON.parse(String(r.result||"{}"));const next=parsed&&parsed.state?parsed.state:parsed;if(!next||typeof next!=="object")throw new Error("Invalid JSON");state=next;if(typeof normalizeState==="function")normalizeState();saveState();if(state.savings&&window.LocalVaultSavings?.applyRemote)window.LocalVaultSavings.applyRemote(state.savings);renderAll();showToast("JSON imported");}catch(e){showToast("Import failed: "+e.message,true);}finally{inp.value="";}};r.readAsText(inp.files[0]);};window.addEventListener("load",function(){const btn=Array.from(document.querySelectorAll("button")).find(x=>/Clear All Data/i.test(x.textContent||""));const host=btn?.parentElement?.parentElement;if(host&&!document.getElementById("lvAdminControlBtn")){const w=document.createElement("div");w.className="pt-2 border-t border-zinc-800";w.innerHTML="<button id=\x27lvAdminControlBtn\x27 type=\x27button\x27 onclick=\x27window.lvOpenAdminModal()\x27 class=\x27w-full py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-bold\x27>Admin Control (PIN Required)</button>";host.prepend(w);}});</script>
