@@ -1388,3 +1388,120 @@ window.lvSyncHistoryMount = function() {
   });
 })();
 // === /LV_LEFT_NAV_GUARD ===
+
+// === LV_NAV_ICONS_GUARD ===
+(function lvSyncTabIcons() {
+  const NS = "http://www.w3.org/2000/svg";
+  const SPECS = {
+    overview: [
+      ["path", { d: "M3 10.5 12 3l9 7.5" }],
+      ["path", { d: "M5 9.5V20h14V9.5" }],
+      ["path", { d: "M9.5 20v-6h5v6" }]
+    ],
+    activity: [
+      ["path", { d: "M3 12h4l3-7 4 14 3-7h4" }]
+    ],
+    history: [
+      ["rect", { x: "3", y: "4", width: "18", height: "17", rx: "2.5" }],
+      ["path", { d: "M16 2v4M8 2v4M3 9.5h18" }],
+      ["circle", { cx: "8", cy: "14", r: "1" }],
+      ["circle", { cx: "12", cy: "14", r: "1" }],
+      ["circle", { cx: "16", cy: "14", r: "1" }]
+    ],
+    bills: [
+      ["path", { d: "M6 3h12v18l-3-2-3 2-3-2-3 2V3z" }],
+      ["path", { d: "M9.5 8.5h5M9.5 12.5h5M12 7v7.5" }]
+    ],
+    cards: [
+      ["rect", { x: "2.5", y: "5", width: "19", height: "14", rx: "2.5" }],
+      ["path", { d: "M2.5 10h19" }],
+      ["path", { d: "M6.5 15h4" }]
+    ],
+    spend: [
+      ["path", { d: "M12 5v14M5 12h14" }],
+      ["circle", { cx: "12", cy: "12", r: "9" }]
+    ],
+    tasks: [
+      ["rect", { x: "3.5", y: "4", width: "17", height: "16", rx: "2.5" }],
+      ["path", { d: "m8.5 12 2.3 2.3 4.7-4.8" }]
+    ]
+  };
+
+  function makeSvg(key) {
+    const shapes = SPECS[key];
+    if (!shapes) return null;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "w-5 h-5 shrink-0");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("data-lv-icon", key);
+    for (const [tag, attrs] of shapes) {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      svg.appendChild(el);
+    }
+    return svg;
+  }
+
+  function cleanDuplicateIcons(btn, keepSvg) {
+    btn.querySelectorAll("svg").forEach((svg) => {
+      if (svg !== keepSvg) {
+        const parent = svg.parentElement;
+        svg.remove();
+        if (parent && parent !== btn && !parent.querySelector("svg") && !(parent.textContent || "").trim()) {
+          parent.remove();
+        }
+      }
+    });
+
+    [...btn.children].forEach((el) => {
+      if (el === keepSvg) return;
+      if (el.tagName === "SPAN" && el.classList.contains("text-base") && el.classList.contains("leading-none")) {
+        el.remove();
+        return;
+      }
+      const txt = (el.textContent || "").trim();
+      if (!txt || /^[\u2713\u2714\u2715\u00d7+\-\u2261]$/.test(txt)) {
+        el.remove();
+      }
+    });
+
+    [...btn.childNodes].forEach((node) => {
+      if (node.nodeType === 3 && /^[\u2713\u2714\u2715\u00d7+\-\u2261]$/.test(node.nodeValue.trim())) {
+        node.remove();
+      }
+    });
+  }
+
+  function applyIcons() {
+    document.querySelectorAll("button[data-tab]").forEach((btn) => {
+      const key = (btn.getAttribute("data-tab") || "").toLowerCase();
+      if (!SPECS[key]) return;
+      let svg = btn.querySelector('svg[data-lv-icon="' + key + '"]');
+      if (!svg) {
+        svg = makeSvg(key);
+        const existingSvg = btn.querySelector("svg");
+        if (existingSvg) existingSvg.replaceWith(svg);
+        else btn.prepend(svg);
+      }
+      cleanDuplicateIcons(btn, svg);
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(applyIcons, 120));
+  } else {
+    setTimeout(applyIcons, 120);
+  }
+  document.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest("button[data-tab]")) {
+      setTimeout(applyIcons, 40);
+    }
+  }, true);
+})();
+// === /LV_NAV_ICONS_GUARD ===
