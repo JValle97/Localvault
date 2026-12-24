@@ -650,6 +650,268 @@ window.lvSyncHistoryMount = function() {
 })();
 
 (function lvInstallActivityAndCalendarSwap() {
+  const CARD_PALETTE = ["#34d399", "#60a5fa", "#f59e0b", "#ec4899", "#a78bfa", "#22d3ee"];
+  const FINANCE_KEYS = ["localvault_finance_v1_test", "localvault_finance_v1"];
+  const TODO_KEYS = ["localvault_todos_v1_test", "localvault_todos_v1", "lv_todos_v1", "localvault_tasks_v1"];
+
+  const calState = {
+    year: new Date().getFullYear(),
+    month: new Date().getMonth(),
+    selectedDate: toIsoDate(new Date()),
+    cardFilter: "ALL",
+    profileFilter: "ALL"
+  };
+
+  function toIsoDate(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  function initialsFor(name) {
+    const clean = String(name || "JV").trim();
+    if (!clean) return "JV";
+    if (clean.length <= 3 && clean === clean.toUpperCase()) return clean;
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+
+  function readFinanceStore() {
+    for (const k of FINANCE_KEYS) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return { key: k, data: parsed };
+      } catch (_) {}
+    }
+    return { key: FINANCE_KEYS[0], data: {} };
+  }
+
+  function readTodosStore() {
+    for (const k of TODO_KEYS) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return { key: k, items: parsed, wrapped: false, root: parsed };
+        if (parsed && Array.isArray(parsed.items)) return { key: k, items: parsed.items, wrapped: "items", root: parsed };
+        if (parsed && Array.isArray(parsed.todos)) return { key: k, items: parsed.todos, wrapped: "todos", root: parsed };
+      } catch (_) {}
+    }
+    return { key: TODO_KEYS[0], items: [], wrapped: false, root: [] };
+  }
+
+  function persistTodos(todoStore) {
+    const payload = todoStore.wrapped === "items"
+      ? Object.assign({}, todoStore.root, { items: todoStore.items })
+      : todoStore.wrapped === "todos"
+        ? Object.assign({}, todoStore.root, { todos: todoStore.items })
+        : todoStore.items;
+    localStorage.setItem(todoStore.key, JSON.stringify(payload));
+  }
+
+  function invokeBillAction(action, billId, billName) {
+    const fnNames = action === "pay"
+      ? ["payBill", "lvPayBill", "handlePayBill"]
+      : ["skipBill", "lvSkipBill", "handleSkipBill"];
+
+    for (const name of fnNames) {
+      const fn = window[name];
+      if (typeof fn === "function") {
+        try {
+          fn(billId);
+          if (typeof lvRenderTodos === "function") lvRenderTodos();
+          lvRenderCalendarFormat();
+          return;
+        } catch (_) {}
+      }
+    }
+
+    const fin = readFinanceStore();
+    const bills = Array.isArray(fin.data.bills) ? fin.data.bills : [];
+    const target = bills.find(b =>
+      (billId && String(b.id) === String(billId)) ||
+      (billName && (b.name || b.title) === billName)
+    );
+    if (target) {
+      if (action === "pay") {
+        target.paid = true;
+        target.isPaid = true;
+        target.status = "paid";
+        target.skipped = false;
+      } else {
+        target.skipped = true;
+        target.status = "skipped";
+        target.paid = false;
+        target.isPaid = false;
+      }
+      localStorage.setItem(fin.key, JSON.stringify(fin.data));
+    }
+    if (typeof lvRenderTodos === "function") lvRenderTodos();
+    lvRenderCalendarFormat();
+  }
+
+  function toggleTaskDone(taskId, taskTitle) {
+    const todoStore = readTodosStore();
+    const target = todoStore.items.find(t =>
+      (taskId && String(t.id) === String(taskId)) ||
+      (taskTitle && (t.title || t.text) === taskTitle)
+    );
+    if (target) {
+      const next = !Boolean(target.completed || target.done);
+      target.completed = next;
+      target.done = next;
+      persistTodos(todoStore);
+    }
+    if (typeof lvRenderTodos === "function") lvRenderTodos();
+    lvRenderCalendarFormat();
+  }
+
+  function buildCardColorMap(store) {
+    const accounts = Array.isArray(store.accounts) ? store.accounts
+      : Array.isArray(store.cards) ? store.cards : [];
+    const map = new Map();
+    let idx = 0;
+
+    for (const acc of accounts) {
+      const label = acc.name || acc.label || acc.title || `Card ${idx + 1}`;
+      const color = acc.color || CARD_PALETTE[idx % CARD_PALETTE.length];
+      map.set(label, color);
+      if (acc.id) map.set(String(acc.id), color);
+      idx++;
+    }
+
+    const txs = Array.isArray(store.transactions) ? store.transactions
+      : Array.isArray(store.activity) ? store.activity : [];
+    for (const tx of txs) {
+      const label = tx.account || tx.card || tx.accountName || "Main Checking";
+      if (!map.has(label)) {
+        map.set(label, CARD_PALETTE[map.size % CARD_PALETTE.length]);
+      }
+    }
+
+    if (!map.size) {
+      map.set("Main Checking", "#34d399");
+      map.set("Bills Savings", "#60a5fa");
+      map.set("Visa ••4821", "#f59e0b");
+      map.set("Auto Loan", "#ec4899");
+    }
+    return map;
+  }
+
+  function collectCalendarEntries(year, month) {
+    const fin = readFinanceStore();
+    const store = fin.data;
+    const cardColors = buildCardColorMap(store);
+    const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const entries = [];
+    const cards = new Set([...cardColors.keys()].filter(k => !k.startsWith("acc_")));
+    const profiles = new Set();
+
+    const txs = Array.isArray(store.transactions) ? store.transactions
+      : Array.isArray(store.activity) ? store.activity : [];
+
+    for (const tx of txs) {
+      const date = String(tx.date || tx.createdAt || "").slice(0, 10);
+      if (!date.startsWith(monthPrefix)) continue;
+      const card = tx.account || tx.card || tx.accountName || "Main Checking";
+      const profile = tx.profile || tx.member || tx.by || tx.user || "JV";
+      const amt = Number(tx.amount ?? tx.value ?? 0);
+      const isDeposit = tx.type === "deposit" || tx.type === "income" || (amt > 0 && tx.isDeposit);
+      cards.add(card);
+      profiles.add(profile);
+      entries.push({
+        kind: isDeposit ? "deposit" : "expense",
+        date,
+        title: tx.merchant || tx.title || tx.description || "Transaction",
+        subtitle: `${card} • ${tx.category || "General"}`,
+        note: tx.note || tx.memo || "",
+        amount: Math.abs(amt),
+        card,
+        color: cardColors.get(card) || "#34d399",
+        profile,
+        initials: initialsFor(profile),
+        paid: true
+      });
+    }
+
+    const bills = Array.isArray(store.bills) ? store.bills : [];
+    for (const b of bills) {
+      const dueDay = Number(b.dueDay || b.day || 0);
+      let date = String(b.dueDate || b.date || b.due || "").slice(0, 10);
+      if (!date && dueDay >= 1 && dueDay <= daysInMonth) {
+        date = `${monthPrefix}-${String(dueDay).padStart(2, "0")}`;
+      }
+      if (!date.startsWith(monthPrefix)) continue;
+      const card = b.account || b.card || "Bills Savings";
+      const profile = b.profile || b.by || "JV";
+      const paid = Boolean(b.paid || b.isPaid || b.status === "paid");
+      const skipped = Boolean(b.skipped || b.status === "skipped");
+      const amt = Math.abs(Number(b.amount ?? 0));
+      cards.add(card);
+      profiles.add(profile);
+      entries.push({
+        kind: paid ? "bill_paid" : skipped ? "bill_skipped" : "bill_due",
+        id: b.id || "",
+        date,
+        title: b.name || b.title || "Bill",
+        subtitle: `${card} • ${paid ? "Paid Bill" : skipped ? "Skipped Bill" : "Upcoming Bill"}`,
+        note: b.note || "",
+        amount: amt,
+        card,
+        color: cardColors.get(card) || "#60a5fa",
+        profile,
+        initials: initialsFor(profile),
+        paid,
+        skipped
+      });
+    }
+
+    const todoStore = readTodosStore();
+    for (const t of todoStore.items) {
+      const date = String(t.dueDate || t.date || t.due || t.scheduledDate || "").slice(0, 10);
+      if (!date.startsWith(monthPrefix)) continue;
+      const card = t.card || t.account || "Main Checking";
+      const profile = t.assignee || t.profile || t.by || "JV";
+      const done = Boolean(t.completed || t.done);
+      cards.add(card);
+      profiles.add(profile);
+      entries.push({
+        kind: "task",
+        id: t.id || "",
+        date,
+        title: t.title || t.text || "Task",
+        subtitle: `Task • ${done ? "Completed" : "Open"}`,
+        note: t.note || "",
+        amount: 0,
+        card,
+        color: done ? "#34d399" : "#a78bfa",
+        profile,
+        initials: initialsFor(profile),
+        paid: done
+      });
+    }
+
+    const filtered = entries.filter(e => {
+      if (calState.cardFilter !== "ALL" && e.card !== calState.cardFilter) return false;
+      if (calState.profileFilter !== "ALL" && e.profile !== calState.profileFilter) return false;
+      return true;
+    });
+
+    return { entries: filtered, cardColors, cards: [...cards], profiles: [...profiles] };
+  }
+
   function lvRelabelNavTabs() {
     document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
       const tab = btn.dataset.tab;
@@ -668,50 +930,251 @@ window.lvSyncHistoryMount = function() {
     const host = document.getElementById("tab-history");
     if (!host) return;
 
-    let calWrap = document.getElementById("lv-calendar-grid-wrap");
-    if (!calWrap) {
-      calWrap = document.createElement("div");
-      calWrap.id = "lv-calendar-grid-wrap";
-      calWrap.className = "rounded-2xl bg-zinc-900/90 border border-zinc-800 p-3.5 space-y-3 mb-3";
-      host.prepend(calWrap);
+    let root = document.getElementById("lv-calendar-rich-view");
+    if (!root) {
+      root = document.createElement("div");
+      root.id = "lv-calendar-rich-view";
+      root.className = "space-y-3.5 mb-4";
+      host.prepend(root);
     }
 
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth();
-    const firstDay = new Date(year, month, 1).getDay();
+    const { year, month, selectedDate } = calState;
+    const { entries, cardColors, cards, profiles } = collectCalendarEntries(year, month);
+
+    let expenses = 0;
+    let deposits = 0;
+    const byDate = new Map();
+
+    for (const e of entries) {
+      if (e.kind === "expense" || e.kind === "bill_paid") expenses += e.amount;
+      if (e.kind === "deposit") deposits += e.amount;
+      if (!byDate.has(e.date)) byDate.set(e.date, []);
+      byDate.get(e.date).push(e);
+    }
+    const net = deposits - expenses;
+
+    const monthLabel = new Date(year, month, 1).toLocaleString("en-US", {
+      month: "long",
+      year: "numeric"
+    });
+    const firstDow = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const today = now.getDate();
-    const monthTitle = now.toLocaleString("en-US", { month: "long", year: "numeric" });
+    const todayIso = toIsoDate(new Date());
+
+    const cardOptions = ['<option value="ALL">All Cards</option>']
+      .concat(cards.map(c => `<option value="${escapeHtml(c)}"${calState.cardFilter === c ? " selected" : ""}>${escapeHtml(c)}</option>`))
+      .join("");
+
+    const profileOptions = ['<option value="ALL">All Profiles</option>']
+      .concat(profiles.map(p => `<option value="${escapeHtml(p)}"${calState.profileFilter === p ? " selected" : ""}>${escapeHtml(p)}</option>`))
+      .join("");
+
+    const legendHtml = [...cardColors.entries()]
+      .filter(([k]) => cards.includes(k))
+      .map(([name, color]) => `
+        <button type="button" data-cal-legend="${escapeHtml(name)}"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${
+            calState.cardFilter === name ? "bg-zinc-800 border-zinc-500 text-white" : "bg-zinc-950/90 border-zinc-800 text-zinc-300"
+          }">
+          <span class="w-2.5 h-2.5 rounded-sm" style="background:${color}"></span>
+          <span>${escapeHtml(name)}</span>
+        </button>
+      `).join("");
 
     const cells = [];
-    for (let i = 0; i < firstDay; i++) {
-      cells.push('<div class="h-9 rounded-lg bg-zinc-950/40"></div>');
-    }
-    for (let d = 1; d <= daysInMonth; d++) {
-      const isToday = d === today;
-      cells.push(
-        `<button type="button" data-cal-day="${d}" class="h-9 rounded-lg text-xs font-medium flex items-center justify-center border ${
-          isToday
-            ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
-            : "bg-zinc-950/80 border-zinc-800/80 text-zinc-200 hover:border-zinc-600"
-        }">${d}</button>`
-      );
+    for (let i = 0; i < firstDow; i++) {
+      cells.push('<div class="min-h-[82px] rounded-xl bg-zinc-950/35 border border-zinc-900/60"></div>');
     }
 
-    calWrap.innerHTML = `
-      <div class="flex items-center justify-between">
-        <div>
-          <div class="text-sm font-semibold text-white">${monthTitle}</div>
-          <div class="text-[11px] text-zinc-400">Monthly Calendar View</div>
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const dayItems = byDate.get(iso) || [];
+      const isSelected = iso === selectedDate;
+      const isToday = iso === todayIso;
+
+      const billPaid = dayItems.filter(x => x.kind === "bill_paid");
+      const billDue = dayItems.filter(x => x.kind === "bill_due" || x.kind === "bill_skipped");
+      const tasks = dayItems.filter(x => x.kind === "task");
+
+      const expByProfile = new Map();
+      for (const x of dayItems.filter(x => x.kind === "expense")) {
+        if (!expByProfile.has(x.initials)) expByProfile.set(x.initials, []);
+        expByProfile.get(x.initials).push(x.color);
+      }
+
+      const chips = [];
+      for (const b of billPaid) {
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] text-emerald-300"><span>✓</span><span class="w-2 h-2 rounded-sm" style="background:${b.color}"></span></div>`);
+      }
+      for (const b of billDue) {
+        const tag = b.skipped ? "SKIP" : "BILL";
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-300"><span>${tag}</span><span class="w-2 h-2 rounded-sm" style="background:${b.color}"></span></div>`);
+      }
+      for (const t of tasks.slice(0, 2)) {
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-[10px] text-violet-300"><span class="truncate">${t.paid ? "✓" : "TASK"}</span><span class="w-2 h-2 rounded-sm shrink-0" style="background:${t.color}"></span></div>`);
+      }
+      for (const [init, colors] of expByProfile.entries()) {
+        const swatches = colors.slice(0, 3).map(c => `<span class="w-2 h-2 rounded-sm" style="background:${c}"></span>`).join("");
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-zinc-800/90 border border-zinc-700/70 text-[10px] text-zinc-100"><span>${escapeHtml(init)}</span><span class="flex items-center gap-0.5">${swatches}</span></div>`);
+      }
+
+      cells.push(`
+        <button type="button" data-cal-date="${iso}"
+          class="min-h-[82px] rounded-xl p-1.5 text-left flex flex-col gap-1 border transition ${
+            isSelected
+              ? "bg-zinc-900 border-emerald-400 ring-1 ring-emerald-400/50"
+              : isToday
+                ? "bg-zinc-900/90 border-emerald-500/50"
+                : "bg-zinc-950/80 border-zinc-800/80 hover:border-zinc-600"
+          }">
+          <span class="text-xs font-semibold ${isToday ? "text-emerald-300" : "text-zinc-200"}">${day}</span>
+          <div class="space-y-0.5 w-full">${chips.slice(0, 4).join("")}</div>
+        </button>
+      `);
+    }
+
+    const detailItems = byDate.get(selectedDate) || [];
+    const detailHtml = detailItems.length
+      ? detailItems.map(item => {
+          const isBill = item.kind === "bill_due" || item.kind === "bill_paid" || item.kind === "bill_skipped";
+          const isTask = item.kind === "task";
+          const amtText = isTask
+            ? (item.paid ? "Done" : "Pending")
+            : item.kind === "deposit"
+              ? `+$${item.amount.toFixed(2)}`
+              : `-$${item.amount.toFixed(2)}`;
+          const amtColor = item.kind === "deposit"
+            ? "text-emerald-400"
+            : isTask
+              ? "text-violet-300"
+              : "text-rose-400";
+
+          const actionsHtml = isBill && !item.paid
+            ? `<div class="flex items-center gap-1.5 shrink-0">
+                 <button type="button" data-bill-action="pay" data-bill-id="${escapeHtml(item.id)}" data-bill-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25">Pay</button>
+                 <button type="button" data-bill-action="skip" data-bill-id="${escapeHtml(item.id)}" data-bill-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 hover:border-zinc-500">Skip</button>
+               </div>`
+            : isTask
+              ? `<button type="button" data-task-toggle="1" data-task-id="${escapeHtml(item.id)}" data-task-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-violet-500/15 border border-violet-500/40 text-xs font-semibold text-violet-200 shrink-0">${item.paid ? "Reopen" : "Done"}</button>`
+              : "";
+
+          return `
+            <div class="relative rounded-xl bg-zinc-950/90 border border-zinc-800 pl-4 pr-3.5 py-3 overflow-hidden flex items-start justify-between gap-3">
+              <span class="absolute left-0 top-0 bottom-0 w-1" style="background:${item.color}"></span>
+              <div class="space-y-0.5 min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-800 text-[11px] font-semibold text-zinc-100">${escapeHtml(item.initials)}</span>
+                  <span class="text-sm font-semibold text-white truncate">${escapeHtml(item.title)}</span>
+                </div>
+                <div class="text-xs text-zinc-400">${escapeHtml(item.subtitle)}</div>
+                ${item.note ? `<div class="text-xs text-zinc-300 pt-0.5">${escapeHtml(item.note)}</div>` : ""}
+              </div>
+              <div class="flex flex-col items-end gap-1.5 shrink-0">
+                <div class="text-sm font-semibold ${amtColor}">${amtText}</div>
+                ${actionsHtml}
+              </div>
+            </div>
+          `;
+        }).join("")
+      : `<div class="text-xs text-zinc-400 py-2">No bills, tasks, or transactions recorded for ${escapeHtml(selectedDate)}.</div>`;
+
+    root.innerHTML = `
+      <div class="rounded-2xl bg-zinc-950/90 border border-zinc-800/90 p-3.5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" data-cal-nav="prev" class="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 hover:border-zinc-600">&lt; Prev</button>
+          <div class="text-center">
+            <div class="text-base font-bold text-white">${escapeHtml(monthLabel)}</div>
+            <button type="button" data-cal-nav="today" class="text-xs text-emerald-400 hover:underline">Jump to Current</button>
+          </div>
+          <button type="button" data-cal-nav="next" class="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 hover:border-zinc-600">Next &gt;</button>
         </div>
-        <span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300">Today: ${today}</span>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <select id="lvCalCardFilter" class="rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs text-zinc-100">${cardOptions}</select>
+          <select id="lvCalProfileFilter" class="rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs text-zinc-100">${profileOptions}</select>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div class="rounded-xl bg-zinc-900/80 border border-zinc-800/80 p-2.5">
+            <div class="text-[11px] text-zinc-400">Expenses</div>
+            <div class="text-sm font-bold text-rose-400">$${expenses.toFixed(2)}</div>
+          </div>
+          <div class="rounded-xl bg-zinc-900/80 border border-zinc-800/80 p-2.5">
+            <div class="text-[11px] text-zinc-400">Deposits</div>
+            <div class="text-sm font-bold text-emerald-400">$${deposits.toFixed(2)}</div>
+          </div>
+          <div class="rounded-xl bg-zinc-900/80 border border-zinc-800/80 p-2.5">
+            <div class="text-[11px] text-zinc-400">Net</div>
+            <div class="text-sm font-bold ${net >= 0 ? "text-emerald-400" : "text-rose-400"}">${net >= 0 ? "+" : "-"}$${Math.abs(net).toFixed(2)}</div>
+          </div>
+        </div>
       </div>
-      <div class="grid grid-cols-7 gap-1 text-center text-[10px] text-zinc-400 font-medium">
-        <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+
+      <div class="flex flex-wrap gap-1.5">${legendHtml}</div>
+
+      <div class="rounded-2xl bg-zinc-950/90 border border-zinc-800/90 p-2.5 space-y-2">
+        <div class="grid grid-cols-7 gap-1 text-center text-[11px] text-zinc-400 font-medium">
+          <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+        </div>
+        <div class="grid grid-cols-7 gap-1">${cells.join("")}</div>
       </div>
-      <div class="grid grid-cols-7 gap-1">${cells.join("")}</div>
+
+      <div class="rounded-2xl bg-zinc-950/90 border border-zinc-800/90 p-3.5 space-y-2.5">
+        <div class="text-sm font-bold text-white">${escapeHtml(selectedDate)}</div>
+        <div class="space-y-2">${detailHtml}</div>
+      </div>
     `;
+
+    root.querySelectorAll("[data-cal-nav]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const dir = btn.dataset.calNav;
+        if (dir === "prev") {
+          calState.month -= 1;
+          if (calState.month < 0) { calState.month = 11; calState.year -= 1; }
+        } else if (dir === "next") {
+          calState.month += 1;
+          if (calState.month > 11) { calState.month = 0; calState.year += 1; }
+        } else {
+          const now = new Date();
+          calState.year = now.getFullYear();
+          calState.month = now.getMonth();
+          calState.selectedDate = toIsoDate(now);
+        }
+        lvRenderCalendarFormat();
+      });
+    });
+
+    root.querySelectorAll("[data-cal-date]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        calState.selectedDate = btn.dataset.calDate;
+        lvRenderCalendarFormat();
+      });
+    });
+
+    root.querySelectorAll("[data-cal-legend]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.calLegend;
+        calState.cardFilter = calState.cardFilter === name ? "ALL" : name;
+        lvRenderCalendarFormat();
+      });
+    });
+
+    root.querySelectorAll("[data-bill-action]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        invokeBillAction(btn.dataset.billAction, btn.dataset.billId, btn.dataset.billTitle);
+      });
+    });
+
+    root.querySelectorAll("[data-task-toggle]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        toggleTaskDone(btn.dataset.taskId, btn.dataset.taskTitle);
+      });
+    });
+
+    const cardSel = root.querySelector("#lvCalCardFilter");
+    if (cardSel) cardSel.addEventListener("change", e => { calState.cardFilter = e.target.value; lvRenderCalendarFormat(); });
+    const profSel = root.querySelector("#lvCalProfileFilter");
+    if (profSel) profSel.addEventListener("change", e => { calState.profileFilter = e.target.value; lvRenderCalendarFormat(); });
   }
 
   const prevSwitch = window.switchTab;
@@ -726,8 +1189,6 @@ window.lvSyncHistoryMount = function() {
 
     const nav = document.querySelector("nav.fixed");
     const main = nav && nav.parentElement && nav.parentElement.querySelector("main");
-    const tabActivity = document.getElementById("tab-activity");
-    const tabHistory = document.getElementById("tab-history");
     const tabTasks = document.getElementById("tab-tasks");
 
     if (isActivity) {
@@ -735,10 +1196,6 @@ window.lvSyncHistoryMount = function() {
       if (tabTasks) {
         tabTasks.classList.add("hidden");
         tabTasks.style.setProperty("display", "none", "important");
-      }
-      if (tabHistory) {
-        tabHistory.classList.add("hidden");
-        tabHistory.style.setProperty("display", "none", "important");
       }
       document.querySelectorAll('section[id^="tab-"]').forEach(sec => {
         const show = sec.id === "tab-activity";
