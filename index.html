@@ -1941,7 +1941,7 @@
       state._lastBillResetMonth = curYM;
       saveState();
       renderAll();
-      if (!silent) showToast(resetCount ? Reset  bill(s) for  : 'No bills needed reset');
+      if (!silent) showToast(resetCount ? ('Reset ' + resetCount + ' bill(s) for ' + curYM) : 'No bills needed reset');
     }
     function __lvLegacyResetBillsMonth() {
       state.bills.forEach(b => { b.paid = false; b.lastPayment = null; });
