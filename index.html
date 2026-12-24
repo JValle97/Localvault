@@ -2290,7 +2290,7 @@
     function renderTransactions() {
       const q = (document.getElementById('txSearch').value || '').toLowerCase();
       const cat = document.getElementById('txFilterCat').value;
-      const filtered = state.transactions.filter(t => {
+      const filtered = state.transactions.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.id || '').localeCompare(String(a.id || ''))).filter(t => {
         const matchQ = !q ||
           (t.desc || '').toLowerCase().includes(q) ||
           (t.category || '').toLowerCase().includes(q) ||
