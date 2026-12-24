@@ -1283,6 +1283,15 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
+    function lvJumpToCategory(cat) {
+      const search = document.getElementById('txSearch');
+      const sel = document.getElementById('txFilterCat');
+      if (search) search.value = '';
+      if (sel) sel.value = cat || 'ALL';
+      if (typeof switchTab === 'function') switchTab('spend');
+      if (typeof renderTransactions === 'function') renderTransactions();
+      setTimeout(() => { const el = document.getElementById('txCountLabel'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 80);
+    }
     function openQuickLog() {
       switchTab('spend');
       setTimeout(() => document.getElementById('txDesc').focus(), 200);
@@ -1500,7 +1509,7 @@
         catEl.innerHTML = entries.map(([cat, amt]) => {
           const pct = spendSum > 0 ? Math.round((amt / spendSum) * 100) : 0;
           return `
-            <div class="space-y-1">
+            <button type="button" onclick="lvJumpToCategory('${escapeHtml(cat)}')" class="w-full text-left space-y-1 rounded-xl p-1 -m-1 hover:bg-zinc-900/70 active:scale-[0.99] transition cursor-pointer">
               <div class="flex items-center justify-between text-xs">
                 <span class="font-medium text-zinc-300">${escapeHtml(cat)}</span>
                 <span class="text-zinc-200 font-semibold">${fmt(amt)} <span class="text-zinc-500 font-normal">(${pct}%)</span></span>
@@ -1508,7 +1517,7 @@
               <div class="w-full h-2 rounded-full bg-zinc-900 overflow-hidden">
                 <div class="h-full rounded-full bg-emerald-500/80" style="width:${pct}%"></div>
               </div>
-            </div>
+            </button>
           `;
         }).join('');
       }
