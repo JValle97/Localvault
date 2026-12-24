@@ -879,6 +879,7 @@
     saveState = function() {
       __lvOrigSaveState();
       if (!__lvSuppressAutoSync) {
+        try { localStorage.setItem('localvault_dirty_v1', '1'); } catch (_) {}
         scheduleAutoSyncToSheets('state-change');
       }
     };
@@ -935,7 +936,7 @@
         });
         const data = await res.json();
         if (!data.ok) throw new Error(data.error || 'Sync failed');
-        __lvLastSyncedHash = payloadHash;
+        __lvLastSyncedHash = payloadHash; try { localStorage.removeItem('localvault_dirty_v1'); } catch (_) {}
         if (statusEl) statusEl.textContent = 'Auto-synced';
       } catch (err) {
         if (statusEl) statusEl.textContent = 'Offline / Retry';
@@ -951,6 +952,7 @@
       const cfg = getSheetsSyncConfig();
       if (!cfg.url || !cfg.token || !navigator.onLine) return;
       const localHash = computeStateHash(state);
+      if (localStorage.getItem('localvault_dirty_v1') === '1') { await pushToSheetsSilent('dirty-' + trigger, false); return; }
       try {
         const sep = cfg.url.includes('?') ? '&' : '?';
         const res = await fetch(`${cfg.url}${sep}token=${encodeURIComponent(cfg.token)}`);
@@ -2500,7 +2502,7 @@
         });
         const data = await res.json();
         if (!data.ok) throw new Error(data.error || 'Sync failed');
-        __lvLastSyncedHash = payloadHash;
+        __lvLastSyncedHash = payloadHash; try { localStorage.removeItem('localvault_dirty_v1'); } catch (_) {}
         if (statusEl) statusEl.textContent = `Auto-synced (${prof.initials})`;
       } catch (err) {
         if (statusEl) statusEl.textContent = 'Offline / Retry';
