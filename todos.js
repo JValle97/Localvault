@@ -776,47 +776,75 @@ window.lvSyncHistoryMount = function() {
     lvRenderCalendarFormat();
   }
 
-  function buildCardColorMap(store) {
-    const accounts = Array.isArray(store.accounts) ? store.accounts
-      : Array.isArray(store.cards) ? store.cards : [];
-    const map = new Map();
-    let idx = 0;
+  function buildCardLookup(store) {
+    const liveState = (typeof window.state === "object" && window.state) ? window.state : {};
+    const cardsList = []
+      .concat(Array.isArray(store.cards) ? store.cards : [])
+      .concat(Array.isArray(store.accounts) ? store.accounts : [])
+      .concat(Array.isArray(liveState.cards) ? liveState.cards : []);
 
-    for (const acc of accounts) {
-      const label = acc.name || acc.label || acc.title || `Card ${idx + 1}`;
+    const byId = new Map();
+    const colorByName = new Map();
+    const nameById = new Map();
+
+    cardsList.forEach((acc, idx) => {
+      if (!acc || typeof acc !== "object") return;
+      const name = acc.name || acc.label || acc.title || (acc.id ? String(acc.id) : `Card ${idx + 1}`);
       const color = acc.color || CARD_PALETTE[idx % CARD_PALETTE.length];
-      map.set(label, color);
-      if (acc.id) map.set(String(acc.id), color);
-      idx++;
-    }
-
-    const txs = Array.isArray(store.transactions) ? store.transactions
-      : Array.isArray(store.activity) ? store.activity : [];
-    for (const tx of txs) {
-      const label = tx.account || tx.card || tx.accountName || "Main Checking";
-      if (!map.has(label)) {
-        map.set(label, CARD_PALETTE[map.size % CARD_PALETTE.length]);
+      if (acc.id != null) {
+        const idKey = String(acc.id);
+        byId.set(idKey, { name, color });
+        nameById.set(idKey, name);
       }
-    }
+      colorByName.set(name, color);
+    });
 
-    if (!map.size) {
-      map.set("Main Checking", "#34d399");
-      map.set("Bills Savings", "#60a5fa");
-      map.set("Visa ••4821", "#f59e0b");
-      map.set("Auto Loan", "#ec4899");
+    if (!colorByName.size) {
+      colorByName.set("Main Checking", "#34d399");
+      colorByName.set("Bills Savings", "#60a5fa");
+      colorByName.set("Visa ••4821", "#f59e0b");
+      colorByName.set("Auto Loan", "#ec4899");
+    }
+    return { byId, colorByName, nameById };
+  }
+
+  function buildProfileLookup(store) {
+    const liveState = (typeof window.state === "object" && window.state) ? window.state : {};
+    const list = []
+      .concat(Array.isArray(store.profiles) ? store.profiles : [])
+      .concat(Array.isArray(liveState.profiles) ? liveState.profiles : []);
+    const map = new Map();
+    for (const p of list) {
+      if (!p || typeof p !== "object") continue;
+      const label = p.initials || p.shortName || p.name || p.label || String(p.id || "JV");
+      if (p.id != null) map.set(String(p.id), label);
+      if (p.name) map.set(String(p.name), label);
     }
     return map;
   }
 
   function collectCalendarEntries(year, month) {
     const fin = readFinanceStore();
-    const store = fin.data;
-    const cardColors = buildCardColorMap(store);
+    const liveState = (typeof window.state === "object" && window.state) ? window.state : {};
+    const store = Object.assign({}, fin.data, {
+      transactions: Array.isArray(liveState.transactions) && liveState.transactions.length
+        ? liveState.transactions : fin.data.transactions,
+      bills: Array.isArray(liveState.bills) && liveState.bills.length
+        ? liveState.bills : fin.data.bills,
+      cards: Array.isArray(liveState.cards) && liveState.cards.length
+        ? liveState.cards : fin.data.cards,
+      profiles: Array.isArray(liveState.profiles) && liveState.profiles.length
+        ? liveState.profiles : fin.data.profiles
+    });
+
+    const cardLookup = buildCardLookup(store);
+    const profileLookup = buildProfileLookup(store);
+    const cardColors = new Map(cardLookup.colorByName);
     const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
     const entries = [];
-    const cards = new Set([...cardColors.keys()].filter(k => !k.startsWith("acc_")));
+    const cards = new Set([...cardColors.keys()].filter(k => !/^c_[a-z0-9_]+$/i.test(k)));
     const profiles = new Set();
 
     const txs = Array.isArray(store.transactions) ? store.transactions
@@ -825,21 +853,33 @@ window.lvSyncHistoryMount = function() {
     for (const tx of txs) {
       const date = String(tx.date || tx.createdAt || "").slice(0, 10);
       if (!date.startsWith(monthPrefix)) continue;
-      const card = tx.account || tx.card || tx.accountName || "Main Checking";
-      const profile = tx.profile || tx.member || tx.by || tx.user || "JV";
+
+      const rawCardKey = tx.cardId ?? tx.accountId ?? tx.account ?? tx.card ?? tx.accountName ?? "Main Checking";
+      const cardInfo = cardLookup.byId.get(String(rawCardKey));
+      const card = cardInfo ? cardInfo.name : String(rawCardKey);
+      const color = (cardInfo && cardInfo.color) || cardLookup.colorByName.get(card) || "#34d399";
+      cardColors.set(card, color);
+
+      const rawProfileKey = tx.profileId ?? tx.profile ?? tx.member ?? tx.by ?? tx.user ?? "JV";
+      const profile = profileLookup.get(String(rawProfileKey)) || String(rawProfileKey);
+
       const amt = Number(tx.amount ?? tx.value ?? 0);
       const isDeposit = tx.type === "deposit" || tx.type === "income" || (amt > 0 && tx.isDeposit);
-      cards.add(card);
+      if (!/^c_[a-z0-9_]+$/i.test(card)) cards.add(card);
       profiles.add(profile);
+
+      const title = tx.description || tx.desc || tx.merchant || tx.title || tx.name || tx.label || "Transaction";
+      const category = tx.category || tx.cat || "General";
+
       entries.push({
         kind: isDeposit ? "deposit" : "expense",
         date,
-        title: tx.merchant || tx.title || tx.description || "Transaction",
-        subtitle: `${card} • ${tx.category || "General"}`,
+        title,
+        subtitle: `${card} • ${category}`,
         note: tx.note || tx.memo || "",
         amount: Math.abs(amt),
         card,
-        color: cardColors.get(card) || "#34d399",
+        color,
         profile,
         initials: initialsFor(profile),
         paid: true
@@ -970,7 +1010,7 @@ window.lvSyncHistoryMount = function() {
       .join("");
 
     const legendHtml = [...cardColors.entries()]
-      .filter(([k]) => cards.includes(k))
+      .filter(([k]) => cards.includes(k) && !/^c_[a-z0-9_]+$/i.test(k))
       .map(([name, color]) => `
         <button type="button" data-cal-legend="${escapeHtml(name)}"
           class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${
@@ -998,8 +1038,11 @@ window.lvSyncHistoryMount = function() {
 
       const expByProfile = new Map();
       for (const x of dayItems.filter(x => x.kind === "expense")) {
-        if (!expByProfile.has(x.initials)) expByProfile.set(x.initials, []);
-        expByProfile.get(x.initials).push(x.color);
+        if (!expByProfile.has(x.initials)) expByProfile.set(x.initials, new Map());
+        const cardKey = String(x.card || x.color);
+        if (!expByProfile.get(x.initials).has(cardKey)) {
+          expByProfile.get(x.initials).set(cardKey, x.color);
+        }
       }
 
       const chips = [];
@@ -1013,9 +1056,11 @@ window.lvSyncHistoryMount = function() {
       for (const t of tasks.slice(0, 2)) {
         chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-[10px] text-violet-300"><span class="truncate">${t.paid ? "✓" : "TASK"}</span><span class="w-2 h-2 rounded-sm shrink-0" style="background:${t.color}"></span></div>`);
       }
-      for (const [init, colors] of expByProfile.entries()) {
-        const swatches = colors.slice(0, 3).map(c => `<span class="w-2 h-2 rounded-sm" style="background:${c}"></span>`).join("");
-        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-zinc-800/90 border border-zinc-700/70 text-[10px] text-zinc-100"><span>${escapeHtml(init)}</span><span class="flex items-center gap-0.5">${swatches}</span></div>`);
+      for (const [init, cardMap] of expByProfile.entries()) {
+        const colors = [...cardMap.values()];
+        const swatches = colors.slice(0, 4).map(c => `<span class="w-2 h-2 rounded-sm" style="background:${c}"></span>`).join("");
+        const overflow = colors.length > 4 ? `<span class="text-[9px] text-zinc-400">+${colors.length - 4}</span>` : "";
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-zinc-800/90 border border-zinc-700/70 text-[10px] text-zinc-100"><span>${escapeHtml(init)}</span><span class="flex items-center gap-0.5">${swatches}${overflow}</span></div>`);
       }
 
       cells.push(`
