@@ -1320,3 +1320,71 @@ window.lvSyncHistoryMount = function() {
   }
 })();
 // === /LV_HOME_TODO_ORDER_GUARD ===
+
+// === LV_LEFT_NAV_GUARD ===
+(function lvDockTabsLeft() {
+  let navObserver = null;
+  let scheduled = null;
+
+  function syncPadding() {
+    if (!document.body.classList.contains("lv-left-nav-ready")) return;
+    if (window.innerWidth >= 560) {
+      document.body.style.setProperty("padding-left", "118px", "important");
+    } else {
+      document.body.style.removeProperty("padding-left");
+    }
+  }
+
+  function dock() {
+    const tabBtn = document.querySelector("button[data-tab]");
+    if (!tabBtn) return;
+    const nav = tabBtn.closest("nav") || tabBtn.parentElement;
+    if (!nav) return;
+
+    if (nav.getAttribute("data-lv-left-nav") !== "1") {
+      nav.setAttribute("data-lv-left-nav", "1");
+    }
+    if (!nav.classList.contains("lv-left-nav-host")) {
+      nav.classList.add("lv-left-nav-host");
+    }
+    if (!document.body.classList.contains("lv-left-nav-ready")) {
+      document.body.classList.add("lv-left-nav-ready");
+    }
+    syncPadding();
+
+    if (!navObserver && typeof MutationObserver === "function") {
+      navObserver = new MutationObserver(() => {
+        if (scheduled) return;
+        scheduled = requestAnimationFrame(() => {
+          scheduled = null;
+          dock();
+        });
+      });
+      navObserver.observe(nav, { attributes: true, attributeFilter: ["class", "style"] });
+    }
+  }
+
+  function scheduleDock() {
+    dock();
+    requestAnimationFrame(dock);
+    setTimeout(dock, 60);
+  }
+
+  document.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest("button[data-tab]")) {
+      scheduleDock();
+    }
+  }, true);
+
+  let resizeTimer = null;
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(scheduleDock, 100));
+  } else {
+    setTimeout(scheduleDock, 100);
+  }
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(scheduleDock, 150);
+  });
+})();
+// === /LV_LEFT_NAV_GUARD ===
