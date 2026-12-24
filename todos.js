@@ -648,3 +648,860 @@ window.lvSyncHistoryMount = function() {
     if (typeof lvRenderTodos === "function") lvRenderTodos();
   }
 })();
+
+(function lvInstallActivityAndCalendarSwap() {
+  const CARD_PALETTE = ["#34d399", "#60a5fa", "#f59e0b", "#ec4899", "#a78bfa", "#22d3ee"];
+  const FINANCE_KEYS = ["localvault_finance_v1_test", "localvault_finance_v1"];
+  const TODO_KEYS = ["localvault_todos_v1_test", "localvault_todos_v1", "lv_todos_v1", "localvault_tasks_v1"];
+
+  const calState = {
+    year: new Date().getFullYear(),
+    month: new Date().getMonth(),
+    selectedDate: toIsoDate(new Date()),
+    cardFilter: "ALL",
+    profileFilter: "ALL"
+  };
+
+  function toIsoDate(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  function initialsFor(name) {
+    const clean = String(name || "JV").trim();
+    if (!clean) return "JV";
+    if (clean.length <= 3 && clean === clean.toUpperCase()) return clean;
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+
+  function readFinanceStore() {
+    for (const k of FINANCE_KEYS) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return { key: k, data: parsed };
+      } catch (_) {}
+    }
+    return { key: FINANCE_KEYS[0], data: {} };
+  }
+
+  function readTodosStore() {
+    for (const k of TODO_KEYS) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return { key: k, items: parsed, wrapped: false, root: parsed };
+        if (parsed && Array.isArray(parsed.items)) return { key: k, items: parsed.items, wrapped: "items", root: parsed };
+        if (parsed && Array.isArray(parsed.todos)) return { key: k, items: parsed.todos, wrapped: "todos", root: parsed };
+      } catch (_) {}
+    }
+    return { key: TODO_KEYS[0], items: [], wrapped: false, root: [] };
+  }
+
+  function persistTodos(todoStore) {
+    const payload = todoStore.wrapped === "items"
+      ? Object.assign({}, todoStore.root, { items: todoStore.items })
+      : todoStore.wrapped === "todos"
+        ? Object.assign({}, todoStore.root, { todos: todoStore.items })
+        : todoStore.items;
+    localStorage.setItem(todoStore.key, JSON.stringify(payload));
+  }
+
+  function invokeBillAction(action, billId, billName) {
+    const fnNames = action === "pay"
+      ? ["payBill", "lvPayBill", "handlePayBill"]
+      : ["skipBill", "lvSkipBill", "handleSkipBill"];
+
+    for (const name of fnNames) {
+      const fn = window[name];
+      if (typeof fn === "function") {
+        try {
+          fn(billId);
+          if (typeof lvRenderTodos === "function") lvRenderTodos();
+          lvRenderCalendarFormat();
+          return;
+        } catch (_) {}
+      }
+    }
+
+    const fin = readFinanceStore();
+    const bills = Array.isArray(fin.data.bills) ? fin.data.bills : [];
+    const target = bills.find(b =>
+      (billId && String(b.id) === String(billId)) ||
+      (billName && (b.name || b.title) === billName)
+    );
+    if (target) {
+      if (action === "pay") {
+        target.paid = true;
+        target.isPaid = true;
+        target.status = "paid";
+        target.skipped = false;
+      } else {
+        target.skipped = true;
+        target.status = "skipped";
+        target.paid = false;
+        target.isPaid = false;
+      }
+      localStorage.setItem(fin.key, JSON.stringify(fin.data));
+    }
+    if (typeof lvRenderTodos === "function") lvRenderTodos();
+    lvRenderCalendarFormat();
+  }
+
+  function toggleTaskDone(taskId, taskTitle) {
+    const todoStore = readTodosStore();
+    const target = todoStore.items.find(t =>
+      (taskId && String(t.id) === String(taskId)) ||
+      (taskTitle && (t.title || t.text) === taskTitle)
+    );
+    if (target) {
+      const next = !Boolean(target.completed || target.done);
+      target.completed = next;
+      target.done = next;
+      persistTodos(todoStore);
+    }
+    if (typeof lvRenderTodos === "function") lvRenderTodos();
+    lvRenderCalendarFormat();
+  }
+
+  function buildCardLookup(store) {
+    const liveState = (typeof window.state === "object" && window.state) ? window.state : {};
+    const cardsList = []
+      .concat(Array.isArray(store.cards) ? store.cards : [])
+      .concat(Array.isArray(store.accounts) ? store.accounts : [])
+      .concat(Array.isArray(liveState.cards) ? liveState.cards : []);
+
+    const byId = new Map();
+    const colorByName = new Map();
+    const nameById = new Map();
+
+    cardsList.forEach((acc, idx) => {
+      if (!acc || typeof acc !== "object") return;
+      const name = acc.name || acc.label || acc.title || (acc.id ? String(acc.id) : `Card ${idx + 1}`);
+      const color = acc.color || CARD_PALETTE[idx % CARD_PALETTE.length];
+      if (acc.id != null) {
+        const idKey = String(acc.id);
+        byId.set(idKey, { name, color });
+        nameById.set(idKey, name);
+      }
+      colorByName.set(name, color);
+    });
+
+    if (!colorByName.size) {
+      colorByName.set("Main Checking", "#34d399");
+      colorByName.set("Bills Savings", "#60a5fa");
+      colorByName.set("Visa ••4821", "#f59e0b");
+      colorByName.set("Auto Loan", "#ec4899");
+    }
+    return { byId, colorByName, nameById };
+  }
+
+  function buildProfileLookup(store) {
+    const liveState = (typeof window.state === "object" && window.state) ? window.state : {};
+    const list = []
+      .concat(Array.isArray(store.profiles) ? store.profiles : [])
+      .concat(Array.isArray(liveState.profiles) ? liveState.profiles : []);
+    const map = new Map();
+    for (const p of list) {
+      if (!p || typeof p !== "object") continue;
+      const label = p.initials || p.shortName || p.name || p.label || String(p.id || "JV");
+      if (p.id != null) map.set(String(p.id), label);
+      if (p.name) map.set(String(p.name), label);
+    }
+    return map;
+  }
+
+  function collectCalendarEntries(year, month) {
+    const fin = readFinanceStore();
+    const liveState = (typeof window.state === "object" && window.state) ? window.state : {};
+    const store = Object.assign({}, fin.data, {
+      transactions: Array.isArray(liveState.transactions) && liveState.transactions.length
+        ? liveState.transactions : fin.data.transactions,
+      bills: Array.isArray(liveState.bills) && liveState.bills.length
+        ? liveState.bills : fin.data.bills,
+      cards: Array.isArray(liveState.cards) && liveState.cards.length
+        ? liveState.cards : fin.data.cards,
+      profiles: Array.isArray(liveState.profiles) && liveState.profiles.length
+        ? liveState.profiles : fin.data.profiles
+    });
+
+    const cardLookup = buildCardLookup(store);
+    const profileLookup = buildProfileLookup(store);
+    const cardColors = new Map(cardLookup.colorByName);
+    const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const entries = [];
+    const cards = new Set([...cardColors.keys()].filter(k => !/^c_[a-z0-9_]+$/i.test(k)));
+    const profiles = new Set();
+
+    const txs = Array.isArray(store.transactions) ? store.transactions
+      : Array.isArray(store.activity) ? store.activity : [];
+
+    for (const tx of txs) {
+      const date = String(tx.date || tx.createdAt || "").slice(0, 10);
+      if (!date.startsWith(monthPrefix)) continue;
+
+      const rawCardKey = tx.cardId ?? tx.accountId ?? tx.account ?? tx.card ?? tx.accountName ?? "Main Checking";
+      const cardInfo = cardLookup.byId.get(String(rawCardKey));
+      const card = cardInfo ? cardInfo.name : String(rawCardKey);
+      const color = (cardInfo && cardInfo.color) || cardLookup.colorByName.get(card) || "#34d399";
+      cardColors.set(card, color);
+
+      const rawProfileKey = tx.profileId ?? tx.profile ?? tx.member ?? tx.by ?? tx.user ?? "JV";
+      const profile = profileLookup.get(String(rawProfileKey)) || String(rawProfileKey);
+
+      const amt = Number(tx.amount ?? tx.value ?? 0);
+      const isDeposit = tx.type === "deposit" || tx.type === "income" || (amt > 0 && tx.isDeposit);
+      if (!/^c_[a-z0-9_]+$/i.test(card)) cards.add(card);
+      profiles.add(profile);
+
+      const title = tx.description || tx.desc || tx.merchant || tx.title || tx.name || tx.label || "Transaction";
+      const category = tx.category || tx.cat || "General";
+
+      entries.push({
+        kind: isDeposit ? "deposit" : "expense",
+        date,
+        title,
+        subtitle: `${card} • ${category}`,
+        note: tx.note || tx.memo || "",
+        amount: Math.abs(amt),
+        card,
+        color,
+        profile,
+        initials: initialsFor(profile),
+        paid: true
+      });
+    }
+
+    const bills = Array.isArray(store.bills) ? store.bills : [];
+    for (const b of bills) {
+      const dueDay = Number(b.dueDay || b.day || 0);
+      let date = String(b.dueDate || b.date || b.due || "").slice(0, 10);
+      if (!date && dueDay >= 1 && dueDay <= daysInMonth) {
+        date = `${monthPrefix}-${String(dueDay).padStart(2, "0")}`;
+      }
+      if (!date.startsWith(monthPrefix)) continue;
+      const card = b.account || b.card || "Bills Savings";
+      const profile = b.profile || b.by || "JV";
+      const paid = Boolean(b.paid || b.isPaid || b.status === "paid");
+      const skipped = Boolean(b.skipped || b.status === "skipped");
+      const amt = Math.abs(Number(b.amount ?? 0));
+      cards.add(card);
+      profiles.add(profile);
+      entries.push({
+        kind: paid ? "bill_paid" : skipped ? "bill_skipped" : "bill_due",
+        id: b.id || "",
+        date,
+        title: b.name || b.title || "Bill",
+        subtitle: `${card} • ${paid ? "Paid Bill" : skipped ? "Skipped Bill" : "Upcoming Bill"}`,
+        note: b.note || "",
+        amount: amt,
+        card,
+        color: cardColors.get(card) || "#60a5fa",
+        profile,
+        initials: initialsFor(profile),
+        paid,
+        skipped
+      });
+    }
+
+    const todoStore = readTodosStore();
+    for (const t of todoStore.items) {
+      const date = String(t.dueDate || t.date || t.due || t.scheduledDate || "").slice(0, 10);
+      if (!date.startsWith(monthPrefix)) continue;
+      const card = t.card || t.account || "Main Checking";
+      const profile = t.assignee || t.profile || t.by || "JV";
+      const done = Boolean(t.completed || t.done);
+      cards.add(card);
+      profiles.add(profile);
+      entries.push({
+        kind: "task",
+        id: t.id || "",
+        date,
+        title: t.title || t.text || "Task",
+        subtitle: `Task • ${done ? "Completed" : "Open"}`,
+        note: t.note || "",
+        amount: 0,
+        card,
+        color: done ? "#34d399" : "#a78bfa",
+        profile,
+        initials: initialsFor(profile),
+        paid: done
+      });
+    }
+
+    const filtered = entries.filter(e => {
+      if (calState.cardFilter !== "ALL" && e.card !== calState.cardFilter) return false;
+      if (calState.profileFilter !== "ALL" && e.profile !== calState.profileFilter) return false;
+      return true;
+    });
+
+    return { entries: filtered, cardColors, cards: [...cards], profiles: [...profiles] };
+  }
+
+  function lvRelabelNavTabs() {
+    document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
+      const tab = btn.dataset.tab;
+      const labelEl = btn.querySelector("span") || btn;
+      if (tab === "activity") {
+        if (labelEl.textContent.trim() === "Calendar") labelEl.textContent = "Activity";
+        btn.title = "Activity";
+      } else if (tab === "history") {
+        if (labelEl.textContent.trim() === "History") labelEl.textContent = "Calendar";
+        btn.title = "Calendar";
+      }
+    });
+  }
+
+  function lvRenderCalendarFormat() {
+    const host = document.getElementById("tab-history");
+    if (!host) return;
+
+    let root = document.getElementById("lv-calendar-rich-view");
+    if (!root) {
+      root = document.createElement("div");
+      root.id = "lv-calendar-rich-view";
+      root.className = "space-y-3.5 mb-4";
+      host.prepend(root);
+    }
+
+    const { year, month, selectedDate } = calState;
+    const { entries, cardColors, cards, profiles } = collectCalendarEntries(year, month);
+
+    let expenses = 0;
+    let deposits = 0;
+    const byDate = new Map();
+
+    for (const e of entries) {
+      if (e.kind === "expense" || e.kind === "bill_paid") expenses += e.amount;
+      if (e.kind === "deposit") deposits += e.amount;
+      if (!byDate.has(e.date)) byDate.set(e.date, []);
+      byDate.get(e.date).push(e);
+    }
+    const net = deposits - expenses;
+
+    const monthLabel = new Date(year, month, 1).toLocaleString("en-US", {
+      month: "long",
+      year: "numeric"
+    });
+    const firstDow = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const todayIso = toIsoDate(new Date());
+
+    const cardOptions = ['<option value="ALL">All Cards</option>']
+      .concat(cards.map(c => `<option value="${escapeHtml(c)}"${calState.cardFilter === c ? " selected" : ""}>${escapeHtml(c)}</option>`))
+      .join("");
+
+    const profileOptions = ['<option value="ALL">All Profiles</option>']
+      .concat(profiles.map(p => `<option value="${escapeHtml(p)}"${calState.profileFilter === p ? " selected" : ""}>${escapeHtml(p)}</option>`))
+      .join("");
+
+    const legendHtml = [...cardColors.entries()]
+      .filter(([k]) => cards.includes(k) && !/^c_[a-z0-9_]+$/i.test(k))
+      .map(([name, color]) => `
+        <button type="button" data-cal-legend="${escapeHtml(name)}"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border ${
+            calState.cardFilter === name ? "bg-zinc-800 border-zinc-500 text-white" : "bg-zinc-950/90 border-zinc-800 text-zinc-300"
+          }">
+          <span class="w-2.5 h-2.5 rounded-sm" style="background:${color}"></span>
+          <span>${escapeHtml(name)}</span>
+        </button>
+      `).join("");
+
+    const cells = [];
+    for (let i = 0; i < firstDow; i++) {
+      cells.push('<div class="min-h-[82px] rounded-xl bg-zinc-950/35 border border-zinc-900/60"></div>');
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const dayItems = byDate.get(iso) || [];
+      const isSelected = iso === selectedDate;
+      const isToday = iso === todayIso;
+
+      const billPaid = dayItems.filter(x => x.kind === "bill_paid");
+      const billDue = dayItems.filter(x => x.kind === "bill_due" || x.kind === "bill_skipped");
+      const tasks = dayItems.filter(x => x.kind === "task");
+
+      const expByProfile = new Map();
+      for (const x of dayItems.filter(x => x.kind === "expense")) {
+        if (!expByProfile.has(x.initials)) expByProfile.set(x.initials, new Map());
+        const cardKey = String(x.card || x.color);
+        if (!expByProfile.get(x.initials).has(cardKey)) {
+          expByProfile.get(x.initials).set(cardKey, x.color);
+        }
+      }
+
+      const chips = [];
+      for (const b of billPaid) {
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] text-emerald-300"><span>✓</span><span class="w-2 h-2 rounded-sm" style="background:${b.color}"></span></div>`);
+      }
+      for (const b of billDue) {
+        const tag = b.skipped ? "SKIP" : "BILL";
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] text-amber-300"><span>${tag}</span><span class="w-2 h-2 rounded-sm" style="background:${b.color}"></span></div>`);
+      }
+      for (const t of tasks.slice(0, 2)) {
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-[10px] text-violet-300"><span class="truncate">${t.paid ? "✓" : "TASK"}</span><span class="w-2 h-2 rounded-sm shrink-0" style="background:${t.color}"></span></div>`);
+      }
+      for (const [init, cardMap] of expByProfile.entries()) {
+        const colors = [...cardMap.values()];
+        const swatches = colors.slice(0, 4).map(c => `<span class="w-2 h-2 rounded-sm" style="background:${c}"></span>`).join("");
+        const overflow = colors.length > 4 ? `<span class="text-[9px] text-zinc-400">+${colors.length - 4}</span>` : "";
+        chips.push(`<div class="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-zinc-800/90 border border-zinc-700/70 text-[10px] text-zinc-100"><span>${escapeHtml(init)}</span><span class="flex items-center gap-0.5">${swatches}${overflow}</span></div>`);
+      }
+
+      cells.push(`
+        <button type="button" data-cal-date="${iso}"
+          class="min-h-[82px] rounded-xl p-1.5 text-left flex flex-col gap-1 border transition ${
+            isSelected
+              ? "bg-zinc-900 border-emerald-400 ring-1 ring-emerald-400/50"
+              : isToday
+                ? "bg-zinc-900/90 border-emerald-500/50"
+                : "bg-zinc-950/80 border-zinc-800/80 hover:border-zinc-600"
+          }">
+          <span class="text-xs font-semibold ${isToday ? "text-emerald-300" : "text-zinc-200"}">${day}</span>
+          <div class="space-y-0.5 w-full">${chips.slice(0, 4).join("")}</div>
+        </button>
+      `);
+    }
+
+    const detailItems = byDate.get(selectedDate) || [];
+    const detailHtml = detailItems.length
+      ? detailItems.map(item => {
+          const isBill = item.kind === "bill_due" || item.kind === "bill_paid" || item.kind === "bill_skipped";
+          const isTask = item.kind === "task";
+          const amtText = isTask
+            ? (item.paid ? "Done" : "Pending")
+            : item.kind === "deposit"
+              ? `+$${item.amount.toFixed(2)}`
+              : `-$${item.amount.toFixed(2)}`;
+          const amtColor = item.kind === "deposit"
+            ? "text-emerald-400"
+            : isTask
+              ? "text-violet-300"
+              : "text-rose-400";
+
+          const actionsHtml = isBill && !item.paid
+            ? `<div class="flex items-center gap-1.5 shrink-0">
+                 <button type="button" data-bill-action="pay" data-bill-id="${escapeHtml(item.id)}" data-bill-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25">Pay</button>
+                 <button type="button" data-bill-action="skip" data-bill-id="${escapeHtml(item.id)}" data-bill-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 hover:border-zinc-500">Skip</button>
+               </div>`
+            : isTask
+              ? `<button type="button" data-task-toggle="1" data-task-id="${escapeHtml(item.id)}" data-task-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-violet-500/15 border border-violet-500/40 text-xs font-semibold text-violet-200 shrink-0">${item.paid ? "Reopen" : "Done"}</button>`
+              : "";
+
+          return `
+            <div class="relative rounded-xl bg-zinc-950/90 border border-zinc-800 pl-4 pr-3.5 py-3 overflow-hidden flex items-start justify-between gap-3">
+              <span class="absolute left-0 top-0 bottom-0 w-1" style="background:${item.color}"></span>
+              <div class="space-y-0.5 min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-800 text-[11px] font-semibold text-zinc-100">${escapeHtml(item.initials)}</span>
+                  <span class="text-sm font-semibold text-white truncate">${escapeHtml(item.title)}</span>
+                </div>
+                <div class="text-xs text-zinc-400">${escapeHtml(item.subtitle)}</div>
+                ${item.note ? `<div class="text-xs text-zinc-300 pt-0.5">${escapeHtml(item.note)}</div>` : ""}
+              </div>
+              <div class="flex flex-col items-end gap-1.5 shrink-0">
+                <div class="text-sm font-semibold ${amtColor}">${amtText}</div>
+                ${actionsHtml}
+              </div>
+            </div>
+          `;
+        }).join("")
+      : `<div class="text-xs text-zinc-400 py-2">No bills, tasks, or transactions recorded for ${escapeHtml(selectedDate)}.</div>`;
+
+    root.innerHTML = `
+      <div class="rounded-2xl bg-zinc-950/90 border border-zinc-800/90 p-3.5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" data-cal-nav="prev" class="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 hover:border-zinc-600">&lt; Prev</button>
+          <div class="text-center">
+            <div class="text-base font-bold text-white">${escapeHtml(monthLabel)}</div>
+            <button type="button" data-cal-nav="today" class="text-xs text-emerald-400 hover:underline">Jump to Current</button>
+          </div>
+          <button type="button" data-cal-nav="next" class="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 hover:border-zinc-600">Next &gt;</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <select id="lvCalCardFilter" class="rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs text-zinc-100">${cardOptions}</select>
+          <select id="lvCalProfileFilter" class="rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-xs text-zinc-100">${profileOptions}</select>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div class="rounded-xl bg-zinc-900/80 border border-zinc-800/80 p-2.5">
+            <div class="text-[11px] text-zinc-400">Expenses</div>
+            <div class="text-sm font-bold text-rose-400">$${expenses.toFixed(2)}</div>
+          </div>
+          <div class="rounded-xl bg-zinc-900/80 border border-zinc-800/80 p-2.5">
+            <div class="text-[11px] text-zinc-400">Deposits</div>
+            <div class="text-sm font-bold text-emerald-400">$${deposits.toFixed(2)}</div>
+          </div>
+          <div class="rounded-xl bg-zinc-900/80 border border-zinc-800/80 p-2.5">
+            <div class="text-[11px] text-zinc-400">Net</div>
+            <div class="text-sm font-bold ${net >= 0 ? "text-emerald-400" : "text-rose-400"}">${net >= 0 ? "+" : "-"}$${Math.abs(net).toFixed(2)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-1.5">${legendHtml}</div>
+
+      <div class="rounded-2xl bg-zinc-950/90 border border-zinc-800/90 p-2.5 space-y-2">
+        <div class="grid grid-cols-7 gap-1 text-center text-[11px] text-zinc-400 font-medium">
+          <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+        </div>
+        <div class="grid grid-cols-7 gap-1">${cells.join("")}</div>
+      </div>
+
+      <div class="rounded-2xl bg-zinc-950/90 border border-zinc-800/90 p-3.5 space-y-2.5">
+        <div class="text-sm font-bold text-white">${escapeHtml(selectedDate)}</div>
+        <div class="space-y-2">${detailHtml}</div>
+      </div>
+    `;
+
+    root.querySelectorAll("[data-cal-nav]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const dir = btn.dataset.calNav;
+        if (dir === "prev") {
+          calState.month -= 1;
+          if (calState.month < 0) { calState.month = 11; calState.year -= 1; }
+        } else if (dir === "next") {
+          calState.month += 1;
+          if (calState.month > 11) { calState.month = 0; calState.year += 1; }
+        } else {
+          const now = new Date();
+          calState.year = now.getFullYear();
+          calState.month = now.getMonth();
+          calState.selectedDate = toIsoDate(now);
+        }
+        lvRenderCalendarFormat();
+      });
+    });
+
+    root.querySelectorAll("[data-cal-date]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        calState.selectedDate = btn.dataset.calDate;
+        lvRenderCalendarFormat();
+      });
+    });
+
+    root.querySelectorAll("[data-cal-legend]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.calLegend;
+        calState.cardFilter = calState.cardFilter === name ? "ALL" : name;
+        lvRenderCalendarFormat();
+      });
+    });
+
+    root.querySelectorAll("[data-bill-action]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        invokeBillAction(btn.dataset.billAction, btn.dataset.billId, btn.dataset.billTitle);
+      });
+    });
+
+    root.querySelectorAll("[data-task-toggle]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        toggleTaskDone(btn.dataset.taskId, btn.dataset.taskTitle);
+      });
+    });
+
+    const cardSel = root.querySelector("#lvCalCardFilter");
+    if (cardSel) cardSel.addEventListener("change", e => { calState.cardFilter = e.target.value; lvRenderCalendarFormat(); });
+    const profSel = root.querySelector("#lvCalProfileFilter");
+    if (profSel) profSel.addEventListener("change", e => { calState.profileFilter = e.target.value; lvRenderCalendarFormat(); });
+  }
+
+  const prevSwitch = window.switchTab;
+  const swappedSwitch = function(tabName) {
+    const isActivity = tabName === "activity";
+    const isCalendar = tabName === "history" || tabName === "calendar";
+    const normalized = tabName === "calendar" ? "history" : tabName;
+
+    if (typeof prevSwitch === "function") {
+      prevSwitch(normalized);
+    }
+
+    const nav = document.querySelector("nav.fixed");
+    const main = nav && nav.parentElement && nav.parentElement.querySelector("main");
+    const tabTasks = document.getElementById("tab-tasks");
+
+    if (isActivity) {
+      if (main) main.style.setProperty("display", "block", "important");
+      if (tabTasks) {
+        tabTasks.classList.add("hidden");
+        tabTasks.style.setProperty("display", "none", "important");
+      }
+      document.querySelectorAll('section[id^="tab-"]').forEach(sec => {
+        const show = sec.id === "tab-activity";
+        sec.classList.toggle("active", show);
+        sec.classList.toggle("hidden", !show);
+        sec.style.setProperty("display", show ? "block" : "none", "important");
+      });
+      if (typeof renderActivity === "function") renderActivity();
+    } else if (isCalendar) {
+      if (main) main.style.setProperty("display", "none", "important");
+      if (tabTasks) {
+        tabTasks.classList.add("hidden");
+        tabTasks.style.setProperty("display", "none", "important");
+      }
+      document.querySelectorAll('section[id^="tab-"]').forEach(sec => {
+        const show = sec.id === "tab-history";
+        sec.classList.toggle("active", show);
+        sec.classList.toggle("hidden", !show);
+        sec.style.setProperty("display", show ? "block" : "none", "important");
+      });
+      if (typeof window.lvSyncHistoryMount === "function") window.lvSyncHistoryMount();
+      lvRenderCalendarFormat();
+    }
+
+    lvRelabelNavTabs();
+    document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
+      const active = btn.dataset.tab === normalized;
+      btn.classList.toggle("text-emerald-400", active);
+      btn.classList.toggle("bg-emerald-500/10", active);
+      btn.classList.toggle("text-zinc-400", !active);
+    });
+  };
+
+  swappedSwitch.__lvTodoWrapped = true;
+  window.switchTab = swappedSwitch;
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", lvRelabelNavTabs);
+  } else {
+    lvRelabelNavTabs();
+  }
+})();
+
+// === LV_HOME_TODO_ORDER_GUARD ===
+(function lvOrderHomeTodoBetweenUpcomingAndBills() {
+  function placeTodoCard() {
+    const todoCard = document.getElementById("lvHomeTodoCard");
+    const upList = document.getElementById("ovUpcomingList");
+    if (!todoCard || !upList) return;
+
+    const upCard = upList.closest("section, article, div[class*='rounded-2xl'], div[class*='rounded-3xl']") || upList.parentElement;
+    if (!upCard || !upCard.parentElement) return;
+
+    const parent = upCard.parentElement;
+    if (todoCard.parentElement !== parent) {
+      parent.insertBefore(todoCard, upCard.nextSibling);
+      return;
+    }
+
+    if (upCard.nextElementSibling !== todoCard) {
+      parent.insertBefore(todoCard, upCard.nextSibling);
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(placeTodoCard, 150));
+  } else {
+    setTimeout(placeTodoCard, 150);
+  }
+
+  if (typeof MutationObserver === "function" && document.body) {
+    let timer = null;
+    new MutationObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(placeTodoCard, 50);
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+})();
+// === /LV_HOME_TODO_ORDER_GUARD ===
+
+// === LV_LEFT_NAV_GUARD ===
+(function lvDockTabsLeft() {
+  let navObserver = null;
+  let scheduled = null;
+
+  function syncPadding() {
+    if (!document.body.classList.contains("lv-left-nav-ready")) return;
+    if (window.innerWidth >= 560) {
+      document.body.style.setProperty("padding-left", "118px", "important");
+    } else {
+      document.body.style.removeProperty("padding-left");
+    }
+  }
+
+  function dock() {
+    const tabBtn = document.querySelector("button[data-tab]");
+    if (!tabBtn) return;
+    const nav = tabBtn.closest("nav") || tabBtn.parentElement;
+    if (!nav) return;
+
+    if (nav.getAttribute("data-lv-left-nav") !== "1") {
+      nav.setAttribute("data-lv-left-nav", "1");
+    }
+    if (!nav.classList.contains("lv-left-nav-host")) {
+      nav.classList.add("lv-left-nav-host");
+    }
+    if (!document.body.classList.contains("lv-left-nav-ready")) {
+      document.body.classList.add("lv-left-nav-ready");
+    }
+    syncPadding();
+
+    if (!navObserver && typeof MutationObserver === "function") {
+      navObserver = new MutationObserver(() => {
+        if (scheduled) return;
+        scheduled = requestAnimationFrame(() => {
+          scheduled = null;
+          dock();
+        });
+      });
+      navObserver.observe(nav, { attributes: true, attributeFilter: ["class", "style"] });
+    }
+  }
+
+  function scheduleDock() {
+    dock();
+    requestAnimationFrame(dock);
+    setTimeout(dock, 60);
+  }
+
+  document.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest("button[data-tab]")) {
+      scheduleDock();
+    }
+  }, true);
+
+  let resizeTimer = null;
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(scheduleDock, 100));
+  } else {
+    setTimeout(scheduleDock, 100);
+  }
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(scheduleDock, 150);
+  });
+})();
+// === /LV_LEFT_NAV_GUARD ===
+
+// === LV_NAV_ICONS_GUARD ===
+(function lvSyncTabIcons() {
+  const NS = "http://www.w3.org/2000/svg";
+  const SPECS = {
+    overview: [
+      ["path", { d: "M3 10.5 12 3l9 7.5" }],
+      ["path", { d: "M5 9.5V20h14V9.5" }],
+      ["path", { d: "M9.5 20v-6h5v6" }]
+    ],
+    activity: [
+      ["path", { d: "M3 12h4l3-7 4 14 3-7h4" }]
+    ],
+    history: [
+      ["rect", { x: "3", y: "4", width: "18", height: "17", rx: "2.5" }],
+      ["path", { d: "M16 2v4M8 2v4M3 9.5h18" }],
+      ["circle", { cx: "8", cy: "14", r: "1" }],
+      ["circle", { cx: "12", cy: "14", r: "1" }],
+      ["circle", { cx: "16", cy: "14", r: "1" }]
+    ],
+    bills: [
+      ["path", { d: "M6 3h12v18l-3-2-3 2-3-2-3 2V3z" }],
+      ["path", { d: "M9.5 8.5h5M9.5 12.5h5M12 7v7.5" }]
+    ],
+    cards: [
+      ["rect", { x: "2.5", y: "5", width: "19", height: "14", rx: "2.5" }],
+      ["path", { d: "M2.5 10h19" }],
+      ["path", { d: "M6.5 15h4" }]
+    ],
+    spend: [
+      ["path", { d: "M12 5v14M5 12h14" }],
+      ["circle", { cx: "12", cy: "12", r: "9" }]
+    ],
+    tasks: [
+      ["rect", { x: "3.5", y: "4", width: "17", height: "16", rx: "2.5" }],
+      ["path", { d: "m8.5 12 2.3 2.3 4.7-4.8" }]
+    ]
+  };
+
+  function makeSvg(key) {
+    const shapes = SPECS[key];
+    if (!shapes) return null;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "w-5 h-5 shrink-0");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("data-lv-icon", key);
+    for (const [tag, attrs] of shapes) {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      svg.appendChild(el);
+    }
+    return svg;
+  }
+
+  function cleanDuplicateIcons(btn, keepSvg) {
+    btn.querySelectorAll("svg").forEach((svg) => {
+      if (svg !== keepSvg) {
+        const parent = svg.parentElement;
+        svg.remove();
+        if (parent && parent !== btn && !parent.querySelector("svg") && !(parent.textContent || "").trim()) {
+          parent.remove();
+        }
+      }
+    });
+
+    [...btn.children].forEach((el) => {
+      if (el === keepSvg) return;
+      if (el.tagName === "SPAN" && el.classList.contains("text-base") && el.classList.contains("leading-none")) {
+        el.remove();
+        return;
+      }
+      const txt = (el.textContent || "").trim();
+      if (!txt || /^[\u2713\u2714\u2715\u00d7+\-\u2261]$/.test(txt)) {
+        el.remove();
+      }
+    });
+
+    [...btn.childNodes].forEach((node) => {
+      if (node.nodeType === 3 && /^[\u2713\u2714\u2715\u00d7+\-\u2261]$/.test(node.nodeValue.trim())) {
+        node.remove();
+      }
+    });
+  }
+
+  function applyIcons() {
+    document.querySelectorAll("button[data-tab]").forEach((btn) => {
+      const key = (btn.getAttribute("data-tab") || "").toLowerCase();
+      if (!SPECS[key]) return;
+      let svg = btn.querySelector('svg[data-lv-icon="' + key + '"]');
+      if (!svg) {
+        svg = makeSvg(key);
+        const existingSvg = btn.querySelector("svg");
+        if (existingSvg) existingSvg.replaceWith(svg);
+        else btn.prepend(svg);
+      }
+      cleanDuplicateIcons(btn, svg);
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(applyIcons, 120));
+  } else {
+    setTimeout(applyIcons, 120);
+  }
+  document.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest("button[data-tab]")) {
+      setTimeout(applyIcons, 40);
+    }
+  }, true);
+})();
+// === /LV_NAV_ICONS_GUARD ===
