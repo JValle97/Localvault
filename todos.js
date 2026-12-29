@@ -719,44 +719,10 @@ window.lvSyncHistoryMount = function() {
     localStorage.setItem(todoStore.key, JSON.stringify(payload));
   }
 
-  function invokeBillAction(action, billId, billName) {
-    const fnNames = action === "pay"
-      ? ["payBill", "lvPayBill", "handlePayBill"]
-      : ["skipBill", "lvSkipBill", "handleSkipBill"];
-
-    for (const name of fnNames) {
-      const fn = window[name];
-      if (typeof fn === "function") {
-        try {
-          fn(billId);
-          if (typeof lvRenderTodos === "function") lvRenderTodos();
-          lvRenderCalendarFormat();
-          return;
-        } catch (_) {}
-      }
-    }
-
-    const fin = readFinanceStore();
-    const bills = Array.isArray(fin.data.bills) ? fin.data.bills : [];
-    const target = bills.find(b =>
-      (billId && String(b.id) === String(billId)) ||
-      (billName && (b.name || b.title) === billName)
-    );
-    if (target) {
-      if (action === "pay") {
-        target.paid = true;
-        target.isPaid = true;
-        target.status = "paid";
-        target.skipped = false;
-      } else {
-        target.skipped = true;
-        target.status = "skipped";
-        target.paid = false;
-        target.isPaid = false;
-      }
-      localStorage.setItem(fin.key, JSON.stringify(fin.data));
-    }
-    if (typeof lvRenderTodos === "function") lvRenderTodos();
+  function invokeBillAction(action, billId) {
+    // Use the same pay and skip flows as the Bills tab, so balances stay correct
+    if (action === "pay") window.openPayBillModal(billId);
+    else window.LocalVaultSkipBill(billId);
     lvRenderCalendarFormat();
   }
 
@@ -986,7 +952,7 @@ window.lvSyncHistoryMount = function() {
     const byDate = new Map();
 
     for (const e of entries) {
-      if (e.kind === "expense" || e.kind === "bill_paid") expenses += e.amount;
+      if (e.kind === "expense") expenses += e.amount;
       if (e.kind === "deposit") deposits += e.amount;
       if (!byDate.has(e.date)) byDate.set(e.date, []);
       byDate.get(e.date).push(e);
