@@ -323,6 +323,6 @@
   window.LocalVaultSavings = {
     loadSavingsState: loadSavingsState,
     applySavingsOperation: applySavingsOperation,
-    renderSavingsBox: renderSavingsBox, applyRemote: function (r) { if (!r || typeof r !== 'object') return; saveSavingsState({ savingsBalance: Number(r.savingsBalance) || 0, transfers: Array.isArray(r.transfers) ? r.transfers : [] }); renderSavingsBox(); }
+    renderSavingsBox: renderSavingsBox, applyRemote: function (r) { if (!r || typeof r !== 'object') return; if (window.lvClean) window.lvClean(r); saveSavingsState({ savingsBalance: Number(r.savingsBalance) || 0, transfers: Array.isArray(r.transfers) ? r.transfers : [] }); renderSavingsBox(); }
   };
 })();
