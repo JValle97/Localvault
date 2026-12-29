@@ -139,7 +139,7 @@
     const state = loadSavingsState();
     const entry = {
       id: "sav_" + Date.now(),
-      date: (opts && opts.date) || new Date().toISOString().slice(0, 10),
+      date: (opts && opts.date) || new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10),
       mode: mode,
       amount: amt,
       note: String((opts && opts.note) || "").trim()

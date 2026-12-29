@@ -1,4 +1,4 @@
-const CACHE_NAME = "localvault-v2.9.10";
+const CACHE_NAME = "localvault-v2.9.11";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -14,11 +14,15 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  // Never cache Google Sheets sync requests (the URL contains your token)
+  if (/script\.google(usercontent)?\.com$/.test(new URL(event.request.url).hostname)) return;
   event.respondWith(
     fetch(event.request)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        if (res.ok || res.type === "opaque") {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
         return res;
       })
       .catch(() => caches.match(event.request))
