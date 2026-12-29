@@ -1,4 +1,4 @@
-const CACHE_NAME = "localvault-v2.9.12";
+const CACHE_NAME = "localvault-v2.9.13";
 
 self.addEventListener("install", () => {
   self.skipWaiting();
