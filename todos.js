@@ -1,17 +1,47 @@
-const LV_TODOS_KEY = "localvault_todos_v1";
+const LV_TODOS_KEY_LIVE = "localvault_todos_v1";
+const LV_TODOS_KEY_TEST = "localvault_todos_v1_test";
 let lvTodoFilter = "all";
 let lvProfileFilter = "All";
 
-function lvLoadTodos() {
+function lvIsTestMode() {
   try {
-    const raw = localStorage.getItem(LV_TODOS_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (_) { return []; }
+    if (window.LV_TEST_MODE === true || window.isTestMode === true) return true;
+    const banner = document.querySelector("[data-test-mode='true'], #testModeBanner");
+    if (banner && !banner.classList.contains("hidden")) return true;
+    return localStorage.getItem("localvault_test_mode") === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function lvTodosKey() {
+  return lvIsTestMode() ? LV_TODOS_KEY_TEST : LV_TODOS_KEY_LIVE;
+}
+
+const LV_TODOS_KEY = LV_TODOS_KEY_LIVE;
+
+function lvLoadTodos() {
+  const primaryKey = lvTodosKey();
+  const keys = lvIsTestMode()
+    ? [LV_TODOS_KEY_TEST, LV_TODOS_KEY_LIVE]
+    : [LV_TODOS_KEY_LIVE];
+  for (const k of keys) {
+    try {
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && Array.isArray(parsed.items)) return parsed.items;
+      if (parsed && Array.isArray(parsed.todos)) return parsed.todos;
+    } catch (_) {}
+  }
+  return [];
 }
 
 function lvSaveTodos(items) {
-  try { localStorage.setItem(LV_TODOS_KEY, JSON.stringify(items)); } catch (_) {}
+  try {
+    localStorage.setItem(lvTodosKey(), JSON.stringify(items));
+  } catch (_) {}
 }
 
 function lvEscape(str) {
@@ -103,16 +133,6 @@ function lvHideInlineModeToggle() {
   });
 }
 
-function lvFindCalendarContainer() {
-  const candidates = Array.from(document.querySelectorAll("section, div"));
-  for (const el of candidates) {
-    if (el.id === "tab-history" || el.id === "tab-tasks" || el.id === "tab-overview") continue;
-    const hasGrid = el.querySelector("[data-date]") || (el.textContent.includes("Sun") && el.textContent.includes("Sat"));
-    if (hasGrid && el.offsetHeight > 120) return el;
-  }
-  return document.getElementById("tab-calendar") || document.querySelector("[data-panel=\"calendar\"]");
-}
-
 function lvBuildProgressHtml(pct, open, done) {
   return (
     "<div class=\"flex items-center justify-between text-xs\">" +
@@ -189,42 +209,6 @@ function lvRenderCalendarTasks(items) {
     pill.innerHTML =
       "<span class=\"truncate\">" + (allDone ? "DONE" : "TASK") + (matches.length > 1 ? " x" + matches.length : "") + "</span>" +
       "<span class=\"inline-block w-1.5 h-1.5 rounded-full " + (allDone ? "bg-emerald-400" : "bg-amber-400") + "\"></span>";
-  });
-
-  const dayHeaders = Array.from(document.querySelectorAll("h2, h3, div")).filter(el => /^\d{4}-\d{2}-\d{2}$/.test(el.textContent.trim()));
-  dayHeaders.forEach(hdr => {
-    const dt = hdr.textContent.trim();
-    const card = hdr.parentElement;
-    if (!card) return;
-    let listBox = card.querySelector(".lv-day-task-list");
-    const matches = byDate[dt] || [];
-    if (!matches.length) {
-      if (listBox) listBox.remove();
-      return;
-    }
-    if (!listBox) {
-      listBox = document.createElement("div");
-      listBox.className = "lv-day-task-list mt-2 space-y-2";
-      card.appendChild(listBox);
-    }
-    listBox.innerHTML = matches.map(x =>
-      "<div class=\"flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 border " + (
-        x.done
-          ? "bg-emerald-950/30 border-emerald-700/40"
-          : "bg-amber-950/25 border-amber-600/40"
-      ) + "\">" +
-        "<div class=\"min-w-0\">" +
-          "<div class=\"text-sm font-semibold " + (x.done ? "line-through text-zinc-400" : "text-zinc-100") + "\">" +
-            "Reminder: " + lvEscape(x.title) + " " +
-            "<span class=\"" + (x.done ? "text-emerald-400" : "text-amber-300") + "\">(" + (x.done ? "Done" : "To Do") + ")</span>" +
-          "</div>" +
-          "<div class=\"text-xs text-zinc-400\">" + lvEscape(x.profile || "All") + " • " + lvEscape(x.tag || "General") + " • " + lvEscape(lvRelativeDue(x.due)) + "</div>" +
-        "</div>" +
-        "<button type=\"button\" onclick=\"lvToggleTodo('" + x.id + "')\" class=\"px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 " + (
-          x.done ? "bg-zinc-800 text-zinc-200" : "bg-emerald-500 text-zinc-950"
-        ) + "\">" + (x.done ? "Reopen" : "Done") + "</button>" +
-      "</div>"
-    ).join("");
   });
 }
 
@@ -359,14 +343,6 @@ function lvEnsureHistoryTab() {
 
 function lvEnsureTodoUI() {
   const nav = document.querySelector("nav.fixed");
-  if (nav) {
-    nav.classList.remove("grid-cols-5", "grid-cols-6");
-    nav.classList.add("grid", "grid-flow-col", "auto-cols-fr", "px-1", "gap-0.5");
-    nav.querySelectorAll(".nav-btn").forEach(b => {
-      b.classList.remove("py-1.5", "px-2");
-      b.classList.add("py-1", "px-0.5", "min-w-0");
-    });
-  }
   const main = nav && nav.parentElement;
   if (main && !main.classList.contains("pb-28")) {
     main.classList.add("pb-28");
@@ -418,83 +394,76 @@ function lvEnsureTodoUI() {
   }
 
   lvEnsureHistoryTab();
+  if (typeof window.lvRefreshProfileDropdown === "function") window.lvRefreshProfileDropdown();
   lvRenderTodos();
 }
 
-(function () {
-  const origSwitch = typeof switchTab === "function" ? switchTab : null;
-  if (origSwitch && !origSwitch.__lvTodoWrapped) {
-    window.switchTab = function (tabName) {
-      const mapped = tabName === "activity" ? "history" : tabName;
-      origSwitch(mapped === "history" ? "activity" : mapped);
-      lvEnsureTodoUI();
-      if (mapped === "tasks") { lvTodoFilter = "all"; }
-      const tSec = document.getElementById("tab-tasks");
-      const hSec = document.getElementById("tab-history");
-      const aSec = document.getElementById("tab-activity");
-      if (tSec) tSec.classList.toggle("hidden", mapped !== "tasks");
-      if (hSec) hSec.classList.toggle("hidden", mapped !== "history");
-      if (aSec && mapped === "history") aSec.classList.add("hidden");
-      document.querySelectorAll(".nav-btn").forEach(btn => {
-        const active = btn.dataset.tab === mapped;
-        btn.classList.toggle("text-emerald-400", active);
-        btn.classList.toggle("bg-emerald-500/10", active);
-        btn.classList.toggle("text-zinc-400", !active);
-      });
-      lvRenderTodos();
-    };
-    window.switchTab.__lvTodoWrapped = true;
-  }
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", lvEnsureTodoUI);
-  } else {
-    lvEnsureTodoUI();
-  }
-})();
-(function lvTightenLayout() {
-  function apply() {
-    const tasksTab = document.getElementById("tab-tasks");
-    if (tasksTab) {
-      tasksTab.classList.remove("space-y-3");
-      tasksTab.classList.add("space-y-2", "mt-0", "pt-0");
-      tasksTab.style.marginTop = "0px";
-      tasksTab.style.paddingTop = "0px";
-
-      const prev = tasksTab.previousElementSibling;
-      if (prev && prev.tagName !== "HEADER" && prev.offsetHeight > 120 && prev.children.length === 0) {
-        prev.style.display = "none";
+function lvReadFinanceProfiles() {
+  const keys = lvIsTestMode()
+    ? ["localvault_finance_v1_test", "localvault_finance_v1"]
+    : ["localvault_finance_v1"];
+  for (const key of keys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const data = JSON.parse(raw);
+      const list = Array.isArray(data)
+        ? data
+        : (data && (data.profiles || data.users || data.members || (data.settings && data.settings.profiles))) || [];
+      const names = [];
+      const seen = new Set();
+      for (const item of list) {
+        const name = typeof item === "string" ? item : (item && (item.name || item.label || item.title));
+        if (!name) continue;
+        const clean = String(name).trim();
+        const keyLower = clean.toLowerCase();
+        if (clean && !seen.has(keyLower)) {
+          seen.add(keyLower);
+          names.push(clean);
+        }
       }
-    }
-
-    const nav = document.querySelector("nav.fixed");
-    if (nav) {
-      nav.classList.remove("grid-cols-5", "grid-cols-6", "grid-flow-col", "auto-cols-fr");
-      nav.className = "fixed bottom-0 left-0 right-0 z-40 nav-safe flex items-stretch justify-between bg-zinc-950/95 border-t border-zinc-800 px-1 gap-0.5 overflow-x-auto";
-      nav.querySelectorAll(".nav-btn").forEach(btn => {
-        btn.style.flex = "1 1 0%";
-        btn.style.minWidth = "0";
-        btn.style.whiteSpace = "nowrap";
-        btn.classList.remove("py-1.5", "px-2");
-        btn.classList.add("py-1", "px-0.5");
-      });
-    }
+      if (names.length) return names;
+    } catch (_) {}
   }
+  return [];
+}
 
-  const origRender = typeof lvRenderTodos === "function" ? lvRenderTodos : null;
-  if (origRender && !origRender.__lvTightened) {
-    window.lvRenderTodos = function () {
-      origRender();
-      apply();
-    };
-    window.lvRenderTodos.__lvTightened = true;
-  }
+window.lvRefreshProfileDropdown = function () {
+  const select = document.getElementById("lvTodoProfile");
+  if (!select) return;
+  const profiles = lvReadFinanceProfiles();
+  const base = profiles.length ? profiles : ["Me", "Partner"];
+  const options = ["All"].concat(base);
+  const prev = select.value;
+  select.innerHTML = options
+    .map(p => `<option value="${lvEscape(p)}">${lvEscape(p === "All" ? "All (Household)" : p)}</option>`)
+    .join("");
+  if (prev && options.includes(prev)) select.value = prev;
+};
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", apply);
-  } else {
-    apply();
+window.lvSetPanelVisibility = function (el, visible) {
+  if (!el) return;
+  el.classList.toggle("hidden", !visible);
+  el.style.setProperty("display", visible ? "block" : "none", "important");
+};
+
+window.lvSyncHistoryMount = function () {
+  if (typeof lvEnsureHistoryTab === "function") lvEnsureHistoryTab();
+  const mount = document.getElementById("lvHistoryMount");
+  const actPanel = document.getElementById("tab-activity");
+  if (!mount || !actPanel) return;
+  const src =
+    actPanel.querySelector("#activityList, [data-activity-list]") ||
+    actPanel.querySelector("[class*='space-y-'], [class*='divide-y']");
+  if (src) {
+    const clone = src.cloneNode(true);
+    clone.id = "lvHistoryListClone";
+    clone.classList.remove("hidden");
+    clone.style.removeProperty("display");
+    mount.replaceChildren(clone);
   }
-})();
+};
+
 (function lvCollapseEmptyMain() {
   function syncMain() {
     const nav = document.querySelector("nav.fixed");
@@ -512,147 +481,17 @@ function lvEnsureTodoUI() {
       }
     }
   }
-
-  function lvReadFinanceProfiles() {
-  try {
-    const raw = localStorage.getItem("localvault_finance_v1");
-    if (!raw) return [];
-    const data = JSON.parse(raw);
-    const list = Array.isArray(data)
-      ? data
-      : (data && (data.profiles || data.users || data.members || (data.settings && data.settings.profiles))) || [];
-    const names = [];
-    const seen = new Set();
-    for (const item of list) {
-      const name = typeof item === "string" ? item : (item && (item.name || item.label || item.title));
-      if (!name) continue;
-      const clean = String(name).trim();
-      const key = clean.toLowerCase();
-      if (clean && !seen.has(key)) {
-        seen.add(key);
-        names.push(clean);
-      }
-    }
-    return names;
-  } catch (_) {
-    return [];
-  }
-}
-
-window.lvRefreshProfileDropdown = function() {
-  const select = document.getElementById("lvTodoProfile");
-  if (!select) return;
-  const profiles = lvReadFinanceProfiles();
-  const base = profiles.length ? profiles : ["Me", "Partner"];
-  const options = ["All"].concat(base);
-  const prev = select.value;
-  select.innerHTML = options
-    .map(p => `<option value="${lvEscape(p)}">${lvEscape(p === "All" ? "All (Household)" : p)}</option>`)
-    .join("");
-  if (prev && options.includes(prev)) select.value = prev;
-}
-
-window.lvSetPanelVisibility = function(el, visible) {
-  if (!el) return;
-  el.classList.toggle("hidden", !visible);
-  el.style.setProperty("display", visible ? "block" : "none", "important");
-}
-
-window.lvSyncHistoryMount = function() {
-  if (typeof lvEnsureHistoryTab === "function") lvEnsureHistoryTab();
-  const mount = document.getElementById("lvHistoryMount");
-  const actPanel = document.getElementById("tab-activity");
-  if (!mount || !actPanel) return;
-  const src =
-    actPanel.querySelector("#activityList, [data-activity-list]") ||
-    actPanel.querySelector("[class*='space-y-'], [class*='divide-y']");
-  if (src) {
-    const clone = src.cloneNode(true);
-    clone.id = "lvHistoryListClone";
-    clone.classList.remove("hidden");
-    clone.style.removeProperty("display");
-    mount.replaceChildren(clone);
-  }
-}
-
-})();
-(function lvInstallCleanTabAndProfileSync() {
-  const nativeSwitch = typeof window.switchTab === "function" && !window.switchTab.__lvTodoWrapped
-    ? window.switchTab
-    : null;
-
-  function applyTab(tabName) {
-    const mapped = tabName === "history" ? "activity" : tabName;
-    const isTasks = tabName === "tasks";
-    const isHistory = tabName === "history";
-
-    const nav = document.querySelector("nav.fixed");
-    const main = nav && nav.parentElement && nav.parentElement.querySelector("main");
-    if (main) {
-      main.style.setProperty("display", (isTasks || isHistory) ? "none" : "block", "important");
-    }
-
-    if (nativeSwitch && !isTasks && !isHistory) {
-      try { nativeSwitch(mapped); } catch (_) {}
-    }
-
-    const targetId = isTasks ? "tab-tasks" : (isHistory ? "tab-history" : ("tab-" + mapped));
-    document.querySelectorAll('[id^="tab-"]').forEach(sec => {
-      const show = sec.id === targetId;
-      sec.classList.toggle("active", show);
-      sec.classList.toggle("hidden", !show);
-      sec.style.setProperty("display", show ? "block" : "none", "important");
-    });
-
-    if (isHistory && typeof window.lvSyncHistoryMount === "function") {
-      window.lvSyncHistoryMount();
-    } else if (!isTasks && mapped === "activity" && typeof renderActivity === "function") {
-      renderActivity();
-    }
-
-    document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
-      const active = btn.dataset.tab === tabName;
-      btn.classList.toggle("text-emerald-400", active);
-      btn.classList.toggle("bg-emerald-500/10", active);
-      btn.classList.toggle("text-zinc-400", !active);
-    });
-
-    if (typeof window.lvRefreshProfileDropdown === "function") {
-      window.lvRefreshProfileDropdown();
-    }
-    if (typeof lvRenderTodos === "function") lvRenderTodos();
-  }
-
-  const wrapped = function(tabName) { return applyTab(tabName); };
-  wrapped.__lvTodoWrapped = true;
-  window.switchTab = wrapped;
-
-  if (!localStorage.setItem.__lvProfileHooked) {
-    const origSetItem = localStorage.setItem.bind(localStorage);
-    localStorage.setItem = function(key, value) {
-      origSetItem(key, value);
-      if ((key === "localvault_finance_v1" || key === "localvault_finance_v1_test") && typeof window.lvRefreshProfileDropdown === "function") {
-        window.lvRefreshProfileDropdown();
-      }
-    };
-    localStorage.setItem.__lvProfileHooked = true;
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
-      if (typeof window.lvRefreshProfileDropdown === "function") window.lvRefreshProfileDropdown();
-      if (typeof lvRenderTodos === "function") lvRenderTodos();
-    });
-  } else {
-    if (typeof window.lvRefreshProfileDropdown === "function") window.lvRefreshProfileDropdown();
-    if (typeof lvRenderTodos === "function") lvRenderTodos();
-  }
+  window.lvSyncMainVisibility = syncMain;
 })();
 
 (function lvInstallActivityAndCalendarSwap() {
   const CARD_PALETTE = ["#34d399", "#60a5fa", "#f59e0b", "#ec4899", "#a78bfa", "#22d3ee"];
-  const FINANCE_KEYS = ["localvault_finance_v1_test", "localvault_finance_v1"];
-  const TODO_KEYS = ["localvault_todos_v1_test", "localvault_todos_v1", "lv_todos_v1", "localvault_tasks_v1"];
+  const FINANCE_KEYS = lvIsTestMode()
+    ? ["localvault_finance_v1_test", "localvault_finance_v1"]
+    : ["localvault_finance_v1"];
+  const TODO_KEYS = lvIsTestMode()
+    ? ["localvault_todos_v1_test", "localvault_todos_v1", "lv_todos_v1", "localvault_tasks_v1"]
+    : ["localvault_todos_v1", "lv_todos_v1", "localvault_tasks_v1"];
 
   const calState = {
     year: new Date().getFullYear(),
@@ -707,7 +546,7 @@ window.lvSyncHistoryMount = function() {
         if (parsed && Array.isArray(parsed.todos)) return { key: k, items: parsed.todos, wrapped: "todos", root: parsed };
       } catch (_) {}
     }
-    return { key: TODO_KEYS[0], items: [], wrapped: false, root: [] };
+    return { key: lvTodosKey(), items: [], wrapped: false, root: [] };
   }
 
   function persistTodos(todoStore) {
@@ -720,9 +559,11 @@ window.lvSyncHistoryMount = function() {
   }
 
   function invokeBillAction(action, billId) {
-    // Use the same pay and skip flows as the Bills tab, so balances stay correct
-    if (action === "pay") window.openPayBillModal(billId);
-    else window.LocalVaultSkipBill(billId);
+    if (action === "pay" && typeof window.openPayBillModal === "function") {
+      window.openPayBillModal(billId);
+    } else if (typeof window.LocalVaultSkipBill === "function") {
+      window.LocalVaultSkipBill(billId);
+    }
     lvRenderCalendarFormat();
   }
 
@@ -738,7 +579,7 @@ window.lvSyncHistoryMount = function() {
       target.done = next;
       persistTodos(todoStore);
     }
-    if (typeof lvRenderTodos === "function") lvRenderTodos();
+    lvRenderTodos();
     lvRenderCalendarFormat();
   }
 
@@ -922,11 +763,11 @@ window.lvSyncHistoryMount = function() {
     document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
       const tab = btn.dataset.tab;
       const labelEl = btn.querySelector("span") || btn;
-      if (tab === "activity") {
-        if (labelEl.textContent.trim() === "Calendar") labelEl.textContent = "Activity";
+      if (tab === "activity" && labelEl.textContent.trim() === "Calendar") {
+        labelEl.textContent = "Activity";
         btn.title = "Activity";
-      } else if (tab === "history") {
-        if (labelEl.textContent.trim() === "History") labelEl.textContent = "Calendar";
+      } else if (tab === "history" && labelEl.textContent.trim() === "History") {
+        labelEl.textContent = "Calendar";
         btn.title = "Calendar";
       }
     });
@@ -1062,8 +903,8 @@ window.lvSyncHistoryMount = function() {
 
           const actionsHtml = isBill && !item.paid
             ? `<div class="flex items-center gap-1.5 shrink-0">
-                 <button type="button" data-bill-action="pay" data-bill-id="${escapeHtml(item.id)}" data-bill-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25">Pay</button>
-                 <button type="button" data-bill-action="skip" data-bill-id="${escapeHtml(item.id)}" data-bill-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 hover:border-zinc-500">Skip</button>
+                 <button type="button" data-bill-action="pay" data-bill-id="${escapeHtml(item.id)}" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25">Pay</button>
+                 <button type="button" data-bill-action="skip" data-bill-id="${escapeHtml(item.id)}" class="px-2.5 py-1 rounded-lg bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 hover:border-zinc-500">Skip</button>
                </div>`
             : isTask
               ? `<button type="button" data-task-toggle="1" data-task-id="${escapeHtml(item.id)}" data-task-title="${escapeHtml(item.title)}" class="px-2.5 py-1 rounded-lg bg-violet-500/15 border border-violet-500/40 text-xs font-semibold text-violet-200 shrink-0">${item.paid ? "Reopen" : "Done"}</button>`
@@ -1172,7 +1013,7 @@ window.lvSyncHistoryMount = function() {
 
     root.querySelectorAll("[data-bill-action]").forEach(btn => {
       btn.addEventListener("click", () => {
-        invokeBillAction(btn.dataset.billAction, btn.dataset.billId, btn.dataset.billTitle);
+        invokeBillAction(btn.dataset.billAction, btn.dataset.billId);
       });
     });
 
@@ -1188,65 +1029,77 @@ window.lvSyncHistoryMount = function() {
     if (profSel) profSel.addEventListener("change", e => { calState.profileFilter = e.target.value; lvRenderCalendarFormat(); });
   }
 
-  const prevSwitch = window.switchTab;
-  const swappedSwitch = function(tabName) {
-    const isActivity = tabName === "activity";
-    const isCalendar = tabName === "history" || tabName === "calendar";
-    const normalized = tabName === "calendar" ? "history" : tabName;
+  const nativeSwitch = typeof window.switchTab === "function" ? window.switchTab : null;
+  if (!nativeSwitch || !nativeSwitch.__lvTodoWrapped) {
+    const wrapped = function (tabName) {
+      const normalized = tabName === "calendar" ? "history" : tabName;
+      const isTasks = normalized === "tasks";
+      const isHistory = normalized === "history";
+      const isActivity = normalized === "activity";
 
-    if (typeof prevSwitch === "function") {
-      prevSwitch(normalized);
-    }
-
-    const nav = document.querySelector("nav.fixed");
-    const main = nav && nav.parentElement && nav.parentElement.querySelector("main");
-    const tabTasks = document.getElementById("tab-tasks");
-
-    if (isActivity) {
-      if (main) main.style.setProperty("display", "block", "important");
-      if (tabTasks) {
-        tabTasks.classList.add("hidden");
-        tabTasks.style.setProperty("display", "none", "important");
+      const nav = document.querySelector("nav.fixed");
+      const main = nav && nav.parentElement && nav.parentElement.querySelector("main");
+      if (main) {
+        main.style.setProperty("display", (isTasks || isHistory) ? "none" : "block", "important");
       }
+
+      if (nativeSwitch && !isTasks && !isHistory) {
+        try { nativeSwitch(normalized); } catch (_) {}
+      }
+
+      lvEnsureTodoUI();
+      if (isTasks) lvTodoFilter = "all";
+
+      const targetId = "tab-" + normalized;
       document.querySelectorAll('section[id^="tab-"]').forEach(sec => {
-        const show = sec.id === "tab-activity";
+        const show = sec.id === targetId;
         sec.classList.toggle("active", show);
         sec.classList.toggle("hidden", !show);
         sec.style.setProperty("display", show ? "block" : "none", "important");
       });
-      if (typeof renderActivity === "function") renderActivity();
-    } else if (isCalendar) {
-      if (main) main.style.setProperty("display", "none", "important");
-      if (tabTasks) {
-        tabTasks.classList.add("hidden");
-        tabTasks.style.setProperty("display", "none", "important");
-      }
-      document.querySelectorAll('section[id^="tab-"]').forEach(sec => {
-        const show = sec.id === "tab-history";
-        sec.classList.toggle("active", show);
-        sec.classList.toggle("hidden", !show);
-        sec.style.setProperty("display", show ? "block" : "none", "important");
-      });
-      if (typeof window.lvSyncHistoryMount === "function") window.lvSyncHistoryMount();
-      lvRenderCalendarFormat();
-    }
 
+      if (isHistory) {
+        window.lvSyncHistoryMount();
+        lvRenderCalendarFormat();
+      } else if (isActivity && typeof renderActivity === "function") {
+        renderActivity();
+      }
+
+      lvRelabelNavTabs();
+      if (typeof window.lvSyncMainVisibility === "function") window.lvSyncMainVisibility();
+      window.lvRefreshProfileDropdown();
+      lvRenderTodos();
+
+      document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
+        const active = btn.dataset.tab === normalized;
+        btn.classList.toggle("text-emerald-400", active);
+        btn.classList.toggle("bg-emerald-500/10", active);
+        btn.classList.toggle("text-zinc-400", !active);
+      });
+    };
+    wrapped.__lvTodoWrapped = true;
+    window.switchTab = wrapped;
+  }
+
+  if (!localStorage.setItem.__lvProfileHooked) {
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = function (key, value) {
+      origSetItem(key, value);
+      if (key === "localvault_finance_v1" || key === "localvault_finance_v1_test") {
+        window.lvRefreshProfileDropdown();
+      }
+    };
+    localStorage.setItem.__lvProfileHooked = true;
+  }
+
+  const init = () => {
+    lvEnsureTodoUI();
     lvRelabelNavTabs();
-    document.querySelectorAll("nav.fixed .nav-btn").forEach(btn => {
-      const active = btn.dataset.tab === normalized;
-      btn.classList.toggle("text-emerald-400", active);
-      btn.classList.toggle("bg-emerald-500/10", active);
-      btn.classList.toggle("text-zinc-400", !active);
-    });
   };
-
-  swappedSwitch.__lvTodoWrapped = true;
-  window.switchTab = swappedSwitch;
-
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", lvRelabelNavTabs);
+    document.addEventListener("DOMContentLoaded", init);
   } else {
-    lvRelabelNavTabs();
+    init();
   }
 })();
 
@@ -1256,16 +1109,9 @@ window.lvSyncHistoryMount = function() {
     const todoCard = document.getElementById("lvHomeTodoCard");
     const upList = document.getElementById("ovUpcomingList");
     if (!todoCard || !upList) return;
-
     const upCard = upList.closest("section, article, div[class*='rounded-2xl'], div[class*='rounded-3xl']") || upList.parentElement;
     if (!upCard || !upCard.parentElement) return;
-
     const parent = upCard.parentElement;
-    if (todoCard.parentElement !== parent) {
-      parent.insertBefore(todoCard, upCard.nextSibling);
-      return;
-    }
-
     if (upCard.nextElementSibling !== todoCard) {
       parent.insertBefore(todoCard, upCard.nextSibling);
     }
@@ -1277,12 +1123,13 @@ window.lvSyncHistoryMount = function() {
     setTimeout(placeTodoCard, 150);
   }
 
-  if (typeof MutationObserver === "function" && document.body) {
+  const target = document.getElementById("tab-overview") || document.body;
+  if (typeof MutationObserver === "function" && target) {
     let timer = null;
     new MutationObserver(() => {
       clearTimeout(timer);
-      timer = setTimeout(placeTodoCard, 50);
-    }).observe(document.body, { childList: true, subtree: true });
+      timer = setTimeout(placeTodoCard, 120);
+    }).observe(target, { childList: true, subtree: true });
   }
 })();
 // === /LV_HOME_TODO_ORDER_GUARD ===
@@ -1307,15 +1154,9 @@ window.lvSyncHistoryMount = function() {
     const nav = tabBtn.closest("nav") || tabBtn.parentElement;
     if (!nav) return;
 
-    if (nav.getAttribute("data-lv-left-nav") !== "1") {
-      nav.setAttribute("data-lv-left-nav", "1");
-    }
-    if (!nav.classList.contains("lv-left-nav-host")) {
-      nav.classList.add("lv-left-nav-host");
-    }
-    if (!document.body.classList.contains("lv-left-nav-ready")) {
-      document.body.classList.add("lv-left-nav-ready");
-    }
+    if (nav.getAttribute("data-lv-left-nav") !== "1") nav.setAttribute("data-lv-left-nav", "1");
+    if (!nav.classList.contains("lv-left-nav-host")) nav.classList.add("lv-left-nav-host");
+    if (!document.body.classList.contains("lv-left-nav-ready")) document.body.classList.add("lv-left-nav-ready");
     syncPadding();
 
     if (!navObserver && typeof MutationObserver === "function") {
@@ -1337,9 +1178,7 @@ window.lvSyncHistoryMount = function() {
   }
 
   document.addEventListener("click", (ev) => {
-    if (ev.target && ev.target.closest && ev.target.closest("button[data-tab]")) {
-      scheduleDock();
-    }
+    if (ev.target && ev.target.closest && ev.target.closest("button[data-tab]")) scheduleDock();
   }, true);
 
   let resizeTimer = null;
@@ -1434,12 +1273,6 @@ window.lvSyncHistoryMount = function() {
       const txt = (el.textContent || "").trim();
       if (!txt || /^[\u2713\u2714\u2715\u00d7+\-\u2261]$/.test(txt)) {
         el.remove();
-      }
-    });
-
-    [...btn.childNodes].forEach((node) => {
-      if (node.nodeType === 3 && /^[\u2713\u2714\u2715\u00d7+\-\u2261]$/.test(node.nodeValue.trim())) {
-        node.remove();
       }
     });
   }
