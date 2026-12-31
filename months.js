@@ -87,19 +87,45 @@
   let shown = '';
   window.lvShowMonth = m => { shown = m; renderMonths(); };
   function renderMonths() {
-    const tab = document.getElementById('tab-activity');
+    const tab = document.getElementById('tab-history'); // the Calendar tab
     if (!tab) return;
     let box = document.getElementById('lvMonths');
-    if (!box) { box = document.createElement('div'); box.id = 'lvMonths'; box.className = 'space-y-2 rounded-2xl border border-zinc-800 p-3'; tab.appendChild(box); }
+    if (!box) { box = document.createElement('div'); box.id = 'lvMonths'; box.className = 'space-y-2 rounded-2xl border border-zinc-800 p-3 mt-3'; }
+    if (tab.lastElementChild !== box) tab.appendChild(box); // keep it at the bottom
     const months = Object.keys(state.history || {}).sort().reverse();
-    if (!months.includes(shown)) shown = months[0] || '';
+    if (!shown) shown = months[0] || lvCurrentMonthKey();
+    if (!months.includes(shown)) months.unshift(shown);
+    renderPicks(months);
     const rows = Object.values((state.history || {})[shown] || {});
     const paid = rows.reduce((s, r) => s + r.paidAmount, 0);
     const spent = (state.transactions || []).filter(t => String(t.date).startsWith(shown) && t.type === 'expense').reduce((s, t) => s + Number(t.amount || 0), 0);
     box.innerHTML = `<div class="flex justify-between items-center"><h3 class="text-sm font-bold text-white">Monthly record</h3>
       <select onchange="lvShowMonth(this.value)" class="bg-zinc-900 text-white text-xs rounded-lg p-1">${months.map(m => `<option ${m === shown ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
       <p class="text-xs text-zinc-300">All expenses: ${money(spent)} · Bills marked paid: ${money(paid)}</p>
+      ${rows.length ? '' : '<p class="text-xs text-zinc-500">No bill record for this month.</p>'}
       ${rows.map(r => `<p class="flex justify-between text-xs text-zinc-400"><span>${esc(r.name)}</span><span>${money(r.amount)} · ${esc(r.status)}</span></p>`).join('')}`;
+  }
+
+  // Month buttons inside the History card.
+  function renderPicks(months) {
+    const mount = document.getElementById('lvHistoryMount');
+    if (!mount) return;
+    let picks = document.getElementById('lvMonthPicks');
+    if (!picks) { picks = document.createElement('div'); picks.id = 'lvMonthPicks'; picks.className = 'flex flex-wrap gap-1.5 mb-2'; mount.before(picks); }
+    picks.innerHTML = months.map(m => `<button type="button" onclick="lvShowMonth('${esc(m)}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold ${m === shown ? 'bg-emerald-500 text-black' : 'bg-zinc-800 text-zinc-200'}">${esc(m)}</button>`).join('');
+  }
+
+  // Follow the calendar's month arrows, and stay below the calendar and History card.
+  let calMonth = '';
+  function watchCalendar() {
+    const tab = document.getElementById('tab-history');
+    if (!tab) return;
+    new MutationObserver(() => {
+      const day = tab.querySelector('#lv-calendar-rich-view [data-cal-date]');
+      const month = day ? day.dataset.calDate.slice(0, 7) : '';
+      if (month && month !== calMonth) { calMonth = month; shown = month; renderMonths(); }
+      else if (tab.lastElementChild?.id !== 'lvMonths') renderMonths();
+    }).observe(tab, { childList: true, subtree: true });
   }
 
   const innerRender = renderAll;
@@ -109,4 +135,5 @@
 
   // Run after the app loads stored data, but before the monthly reset.
   window.addEventListener('DOMContentLoaded', () => { record(); renderAll(); });
+  window.addEventListener('load', () => setTimeout(() => { renderMonths(); watchCalendar(); }, 300));
 })();
