@@ -55,5 +55,5 @@
     return merged;
   };
 
-  saveState();
+  // No save here: the app has not loaded its stored data yet, so saving would erase it.
 })();
